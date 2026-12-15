@@ -1,0 +1,6 @@
+/.build/
+/win-unpacked/
+/*.exe
+/*.nsis.7z
+/builder-debug.yml
+/builder-effective-config.yaml

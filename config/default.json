@@ -1,0 +1,64 @@
+{
+  "storage_root": "storage",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "platforms": {
+    "enabled": ["nga"]
+  },
+  "crawl": {
+    "interval_seconds": 120,
+    "max_threads_per_cycle": 20,
+    "pages_per_scan": 1,
+    "request_delay_seconds": 1.5
+  },
+  "nga": {
+    "guest_mode": false,
+    "base_url": "https://bbs.nga.cn",
+    "login_url": "https://bbs.nga.cn/",
+    "fid": -7,
+    "download_images": true,
+    "max_posts_per_thread": 200,
+    "max_reply_pages": 50,
+    "timeout_seconds": 15,
+    "login_timeout_seconds": 300
+  },
+  "filters": {
+    "enabled": true,
+    "min_keyword_hits": 3,
+    "skip_keywords": [
+      "女朋友",
+      "男朋友",
+      "对象",
+      "相亲",
+      "分手",
+      "前任",
+      "暗恋",
+      "表白",
+      "恋爱",
+      "情感",
+      "树洞",
+      "出轨",
+      "离婚",
+      "彩礼",
+      "婆媳",
+      "闺蜜",
+      "备胎",
+      "暧昧",
+      "绿帽",
+      "失恋",
+      "男友",
+      "女友"
+    ]
+  },
+  "ocr": {
+    "enabled": true,
+    "engine": "rapidocr",
+    "min_score": 0.5,
+    "max_images_per_thread": 100
+  },
+  "output": {
+    "ocr_heading": "图片提取文字："
+  }
+}

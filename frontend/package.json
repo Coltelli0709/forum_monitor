@@ -1,0 +1,32 @@
+{
+  "name": "monitor-console",
+  "productName": "Monitor",
+  "version": "1.0.0",
+  "description": "Monitor 信息源监控控制台（Electron 外壳 + Python 后端）",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.monitor.console",
+    "directories": { "output": "../../version" },
+    "win": { "target": "portable", "signAndEditExecutable": false },
+    "portable": { "artifactName": "v1.exe" },
+    "files": [
+      "main.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      { "from": "renderer", "to": "frontend/renderer" },
+      { "from": "../config/default.json", "to": "config/default.json" },
+      { "from": "../../version/.build/backend/monitor-backend", "to": "monitor-backend" }
+    ]
+  }
+}

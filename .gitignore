@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行期生成的配置与登录态
+config/settings.json
+config/auth/
+
+# 采集数据（默认 storage_root）
+storage/
+
+# 前端
+frontend/node_modules/
+frontend/dist/

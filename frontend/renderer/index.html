@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Monitor 控制台</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">M</span>
+      <div>
+        <h1>Monitor 控制台</h1>
+        <p id="subtitle">NGA 信息源监控 · MVP</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="backend-pill" class="pill pill-muted">连接中…</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card" id="card-login">
+      <div class="card-head">
+        <h2>账号登录</h2>
+        <span class="tag">步骤 1</span>
+      </div>
+      <p class="hint">
+        使用账号采集时，开始爬取会在需要时打开 NGA 登录窗口。可在「持续爬取」里切换免登录采集。
+      </p>
+      <div class="row gap">
+        <button id="btn-login-start" class="btn primary">唤起窗口登录</button>
+        <button id="btn-logout" class="btn ghost" disabled>退出登录</button>
+      </div>
+      <div id="login-status" class="status-line off">—</div>
+    </section>
+
+    <section class="card" id="card-crawl">
+      <div class="card-head">
+        <h2>持续爬取</h2>
+        <span class="tag">步骤 1 · 2</span>
+      </div>
+      <p class="hint">
+        采集主题帖、回复和图片文字。剪枝只检查标题和楼主正文。
+      </p>
+      <div class="row gap guest-mode">
+        <label><input id="input-guest-mode" type="checkbox" disabled /> 免登录采集</label>
+        <span id="guest-mode-msg" class="muted" role="status">只采集访客可读取正文的帖子</span>
+      </div>
+      <div class="row gap">
+        <button id="btn-crawl-start" class="btn primary" disabled>开始爬取</button>
+        <button id="btn-crawl-stop" class="btn danger" disabled>停止</button>
+      </div>
+      <div id="crawl-stats" class="stats"></div>
+      <div id="crawl-error" class="error-box hidden"></div>
+    </section>
+
+    <section class="card span-2" id="card-settings">
+      <div class="card-head">
+        <h2>设置</h2>
+        <span class="tag">storage 路径可配置</span>
+      </div>
+      <div class="form-grid">
+        <label class="full">Storage 保存路径
+          <div class="inline">
+            <input id="input-storage-root" type="text" placeholder="例如 D:\monitor_storage" disabled />
+            <button id="btn-pick-dir" class="btn ghost hidden" type="button">浏览…</button>
+            <button id="btn-save-path" class="btn ghost" type="button" disabled>保存路径</button>
+          </div>
+          <small id="resolved-storage" class="muted"></small>
+          <small id="storage-msg" class="muted" role="status"></small>
+        </label>
+        <label>爬取间隔（秒）
+          <input id="input-interval" type="number" min="5" step="1" />
+        </label>
+        <label>每轮最多抓取帖子数
+          <input id="input-batch" type="number" min="1" step="1" />
+        </label>
+        <label>NGA 版块 ID（链接里的 fid）
+          <input id="input-nga-fid" type="number" step="1" required />
+        </label>
+        <label>主题帖剪枝阈值（不同关键词数）
+          <input id="input-keyword-threshold" type="number" min="1" max="100" step="1" />
+        </label>
+        <label class="full">屏蔽关键词（每行一个，用于八卦 / 情感题材剪枝）
+          <textarea id="input-keywords" rows="5" spellcheck="false"></textarea>
+        </label>
+      </div>
+      <div class="row gap">
+        <button id="btn-save-settings" class="btn primary">保存设置</button>
+        <span id="settings-msg" class="muted"></span>
+      </div>
+    </section>
+
+    <section class="card span-2" id="card-data">
+      <div class="card-head">
+        <h2>已采集内容</h2>
+        <span class="tag" id="data-count">0 条</span>
+      </div>
+      <div class="row gap">
+        <button id="btn-refresh-data" class="btn ghost">刷新</button>
+      </div>
+      <div id="thread-list" class="thread-list"></div>
+      <pre id="thread-preview" class="preview hidden"></pre>
+    </section>
+  </main>
+
+  <footer class="footer">Monitor MVP · Python 后端 + Electron 风格前端</footer>
+  <script src="app.js"></script>
+</body>
+</html>
