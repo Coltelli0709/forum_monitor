@@ -12,13 +12,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from backend.cleaning.archive import PrunedArchive
 from backend.cleaning.pipeline import CleaningPipeline
 from backend.core.bbcode import strip_bbcode
-from backend.core.io_utils import append_jsonl, now_iso, read_json, read_jsonl, write_json
+from backend.core.io_utils import now_iso, read_json, read_jsonl, write_json
 from backend.core.settings import SettingsStore
 from backend.ocr.stage import enrich_record_with_ocr
 from backend.output.exporter import CAPTURE_VERSION, export_thread
-from backend.platforms.base import PlatformLoginRequired
+from backend.platforms.base import PlatformSourceUnavailable
 from backend.platforms.registry import get_adapter
 from backend.storage.manager import StorageManager
 
@@ -37,6 +38,7 @@ class CrawlStatus:
     current: str = ""
     last_error: str = ""
     platform_errors: dict = field(default_factory=dict)
+    platforms: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -52,6 +54,7 @@ class CrawlEngine:
         self._wake = threading.Event()
         self._lock = threading.RLock()
         self._status = CrawlStatus()
+        self._target: str | None = None
 
     # ---------- 生命周期 ----------
     @property
@@ -65,12 +68,14 @@ class CrawlEngine:
             data["running"] = self.running
             return data
 
-    def start(self) -> dict:
+    def start(self, platform: str | None = None) -> dict:
         with self._lock:
             if self.running:
                 return self.snapshot()
             self._stop.clear()
-            self._status = CrawlStatus(running=True, started_at=time.time())
+            self._target = platform
+            platforms = self._active_platforms(self.settings_store.load())
+            self._status = CrawlStatus(running=True, started_at=time.time(), platforms=platforms)
             self._thread = threading.Thread(target=self._loop, name="crawl-engine", daemon=True)
             self._thread.start()
         return self.snapshot()
@@ -119,7 +124,7 @@ class CrawlEngine:
     def _wait_for_login(self) -> None:
         settings = self.settings_store.load()
         adapters = []
-        for platform in self._enabled_platforms(settings):
+        for platform in self._active_platforms(settings):
             if self._stop.is_set():
                 return
             try:
@@ -173,6 +178,9 @@ class CrawlEngine:
         enabled = platforms.get("enabled") if isinstance(platforms, dict) else platforms
         return enabled if isinstance(enabled, list) else ["nga"]
 
+    def _active_platforms(self, settings: dict) -> list[str]:
+        return [self._target] if self._target else self._enabled_platforms(settings)
+
     def _run_cycle(self) -> bool:
         settings = self.settings_store.load()
         crawl_cfg = settings.get("crawl") or {}
@@ -182,7 +190,10 @@ class CrawlEngine:
         limit = int(crawl_cfg.get("max_threads_per_cycle", 20) or 20)
 
         can_crawl = False
-        for platform_name in self._enabled_platforms(settings):
+        platforms = self._active_platforms(settings)
+        with self._lock:
+            self._status.platforms = platforms
+        for platform_name in platforms:
             if self._stop.is_set():
                 break
             ready = False
@@ -195,7 +206,7 @@ class CrawlEngine:
                         raise RuntimeError(login.message or "尚未登录")
                 ready = True
                 self._run_platform(adapter, settings, storage, pipeline, limit)
-            except PlatformLoginRequired as exc:
+            except PlatformSourceUnavailable as exc:
                 ready = False
                 self._set_platform_error(platform_name, str(exc))
             except Exception as exc:
@@ -214,6 +225,7 @@ class CrawlEngine:
     ) -> None:
         platform_name = adapter.name
         storage.ensure_layout(platform_name)
+        archive = PrunedArchive(storage.root, settings)
         state_path = storage.state_path(platform_name)
         state = read_json(state_path, default={})
         if not isinstance(state, dict):
@@ -260,7 +272,7 @@ class CrawlEngine:
             # 剪枝 0：标题预过滤（命中则连详情都不抓）
             decision = pipeline.pre_filter(summary)
             if not decision.keep:
-                self._mark_skipped(storage, platform_name, seen, tid_key, summary, decision, pipeline.rules)
+                self._mark_skipped(archive, platform_name, seen, tid_key, summary, decision, pipeline.rules)
                 save_state()
                 processed += 1
                 continue
@@ -271,12 +283,12 @@ class CrawlEngine:
                 record = adapter.fetch_thread(summary)
                 if not record.posts or record.summary_only:
                     raise ValueError("没有获取到帖子正文或楼层内容")
-                write_json(storage.raw_thread_path(platform_name, record.tid), record.to_dict())
                 decision = pipeline.filter_record(record)
                 if not decision.keep:
-                    self._mark_skipped(storage, platform_name, seen, tid_key, record, decision, pipeline.rules)
+                    self._mark_skipped(archive, platform_name, seen, tid_key, record, decision, pipeline.rules)
                     save_state()
                     continue
+                write_json(storage.raw_thread_path(platform_name, record.tid), record.to_dict())
                 self._save_kept_record(adapter, record, storage, settings, download_images, ocr_enabled)
             except Exception as exc:
                 seen[tid_key] = {
@@ -318,7 +330,7 @@ class CrawlEngine:
 
     def _mark_skipped(
         self,
-        storage: StorageManager,
+        archive: PrunedArchive,
         platform: str,
         seen: dict,
         tid_key: str,
@@ -326,27 +338,13 @@ class CrawlEngine:
         decision,
         rules: dict,
     ) -> None:
+        archive.save("topics", platform, summary.subject, summary.url, reason=decision.reason,
+                     stage=decision.stage, captured=summary.to_dict(), key=tid_key)
         seen[tid_key] = {
             "status": "skipped",
-            "stage": decision.stage,
-            "keyword": decision.keyword,
-            "reason": decision.reason,
             "rules": rules,
             "ts": now_iso(),
         }
-        append_jsonl(
-            storage.skipped_log_path(platform),
-            {
-                "platform": platform,
-                "tid": getattr(summary, "tid", 0),
-                "subject": getattr(summary, "subject", ""),
-                "url": getattr(summary, "url", ""),
-                "stage": decision.stage,
-                "keyword": decision.keyword,
-                "reason": decision.reason,
-                "ts": now_iso(),
-            },
-        )
         with self._lock:
             self._status.pruned_total += 1
             self._status.seen_total += 1

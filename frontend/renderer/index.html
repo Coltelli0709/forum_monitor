@@ -5,49 +5,70 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Monitor 控制台</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="pages/topics/styles.css" />
+  <link rel="stylesheet" href="pages/accounts/styles.css" />
+  <link rel="stylesheet" href="pages/settings/styles.css" />
+  <link rel="stylesheet" href="pages/observations/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">M</span>
-      <div>
-        <h1>Monitor 控制台</h1>
-        <p id="subtitle">NGA 信息源监控 · MVP</p>
-      </div>
-    </div>
-    <div class="topbar-right">
+  <aside class="sidebar">
+    <a href="#topics" class="brand"><span class="logo" aria-hidden="true">M</span><span><strong>Monitor</strong><small>信息采集工作台</small></span></a>
+    <nav id="mode-nav" aria-label="工作模式">
+      <a href="#topics" aria-label="监视模式" aria-current="page"><span class="nav-icon topic-icon" aria-hidden="true"></span><span><strong>监视模式</strong><small>面向话题</small></span></a>
+      <a href="#accounts" aria-label="视奸模式"><span class="nav-icon account-icon" aria-hidden="true"></span><span><strong>视奸模式</strong><small>面向账号</small></span></a>
+      <a href="#funds" aria-label="大型集体资金意向观察"><span class="nav-icon funds-icon" aria-hidden="true"></span><span><strong>资金意向观察</strong><small>面向大型单位</small></span></a>
+      <a href="#people" aria-label="人员观察"><span class="nav-icon people-icon" aria-hidden="true"></span><span><strong>人员观察</strong><small>面向公司管理层</small></span></a>
+      <a href="#pruned" aria-label="剪枝记录"><span class="nav-icon archive-icon" aria-hidden="true"></span><span><strong>剪枝记录</strong><small>所有模式</small></span></a>
+      <a href="#settings" aria-label="设置"><span class="nav-icon settings-icon" aria-hidden="true"></span><span><strong>设置</strong><small>外观与采集</small></span></a>
+    </nav>
+    <div class="sidebar-footer"><span class="local-indicator" aria-hidden="true"></span>本地工作台</div>
+  </aside>
+  <main id="workspace">
+    <div class="workspace-bar">
+      <span>采集工作台</span>
       <span id="backend-pill" class="pill pill-muted">连接中…</span>
     </div>
-  </header>
-
-  <main class="grid">
+    <header class="page-heading">
+      <h1 id="page-title">监视模式</h1>
+      <p id="page-description">按话题采集论坛正文、回复和图片文字。</p>
+    </header>
+  <div class="grid" data-mode="topics">
+    <section class="topic-platform-selector span-2" aria-labelledby="topic-platform-heading">
+      <div class="card-head"><h2 id="topic-platform-heading">采集平台</h2></div>
+      <nav id="topic-platforms" aria-label="采集平台"></nav>
+    </section>
     <section class="card" id="card-login">
       <div class="card-head">
-        <h2>账号登录</h2>
-        <span class="tag">步骤 1</span>
+        <h2>来源设置</h2>
+        <span class="tag" id="source-mode"></span>
       </div>
-      <p class="hint">
-        使用账号采集时，开始爬取会在需要时打开 NGA 登录窗口。可在「持续爬取」里切换免登录采集。
-      </p>
-      <div class="row gap">
-        <button id="btn-login-start" class="btn primary">唤起窗口登录</button>
-        <button id="btn-logout" class="btn ghost" disabled>退出登录</button>
+      <p class="hint" id="platform-hint"></p>
+      <div id="platform-fields"></div>
+      <div class="row gap source-save-row">
+        <button id="btn-save-source" class="btn ghost" type="button" disabled>保存来源</button>
+        <span class="muted" id="source-message" role="status"></span>
       </div>
-      <div id="login-status" class="status-line off">—</div>
+      <div id="platform-login">
+        <div class="row gap guest-mode">
+          <label><input id="input-guest-mode" type="checkbox" disabled /> 免登录采集</label>
+          <span id="guest-mode-msg" class="muted" role="status">只采集访客可读取正文的帖子</span>
+        </div>
+        <div class="row gap">
+          <button id="btn-login-start" class="btn ghost">唤起窗口登录</button>
+          <button id="btn-logout" class="btn ghost" disabled>退出登录</button>
+        </div>
+        <div id="login-status" class="status-line off">—</div>
+      </div>
     </section>
 
     <section class="card" id="card-crawl">
       <div class="card-head">
         <h2>持续爬取</h2>
-        <span class="tag">步骤 1 · 2</span>
       </div>
       <p class="hint">
         采集主题帖、回复和图片文字。剪枝只检查标题和楼主正文。
       </p>
-      <div class="row gap guest-mode">
-        <label><input id="input-guest-mode" type="checkbox" disabled /> 免登录采集</label>
-        <span id="guest-mode-msg" class="muted" role="status">只采集访客可读取正文的帖子</span>
-      </div>
+      <p class="status-line other-platform-job" id="other-platform-job" hidden></p>
       <div class="row gap">
         <button id="btn-crawl-start" class="btn primary" disabled>开始爬取</button>
         <button id="btn-crawl-stop" class="btn danger" disabled>停止</button>
@@ -56,10 +77,18 @@
       <div id="crawl-error" class="error-box hidden"></div>
     </section>
 
+    <section class="card span-2" id="card-data">
+      <div class="card-head">
+        <h2 id="collection-heading">已采集内容</h2>
+        <div class="row gap"><span class="tag" id="data-count">0 条</span><a class="btn ghost" href="#pruned" data-pruned-mode="topics">剪枝记录</a><button id="btn-refresh-data" class="btn ghost">刷新</button></div>
+      </div>
+      <div id="thread-list" class="thread-list"></div>
+      <pre id="thread-preview" class="preview hidden"></pre>
+    </section>
+
     <section class="card span-2" id="card-settings">
       <div class="card-head">
-        <h2>设置</h2>
-        <span class="tag">storage 路径可配置</span>
+        <h2>通用采集设置</h2>
       </div>
       <div class="form-grid">
         <label class="full">Storage 保存路径
@@ -77,9 +106,6 @@
         <label>每轮最多抓取帖子数
           <input id="input-batch" type="number" min="1" step="1" />
         </label>
-        <label>NGA 版块 ID（链接里的 fid）
-          <input id="input-nga-fid" type="number" step="1" required />
-        </label>
         <label>主题帖剪枝阈值（不同关键词数）
           <input id="input-keyword-threshold" type="number" min="1" max="100" step="1" />
         </label>
@@ -93,20 +119,66 @@
       </div>
     </section>
 
-    <section class="card span-2" id="card-data">
-      <div class="card-head">
-        <h2>已采集内容</h2>
-        <span class="tag" id="data-count">0 条</span>
+  </div>
+  <section id="accounts-page" data-mode="accounts" aria-label="账号工作台" hidden></section>
+  <section id="funds-page" class="grid observation-page" data-mode="funds" hidden></section>
+  <section id="people-page" class="grid observation-page" data-mode="people" hidden></section>
+  <section id="pruned-page" class="grid" data-mode="pruned" hidden></section>
+  <div id="settings-page" class="grid" data-mode="settings" hidden>
+    <form id="appearance-form" class="card appearance-card">
+      <div class="card-head"><h2>配色</h2></div>
+      <fieldset id="appearance-controls" disabled>
+        <div class="theme-colors">
+          <label class="color-field" for="appearance-background">
+            <input id="appearance-background" name="background" type="color" value="#f4f6f2" />
+            <span><strong>主色（背景色）</strong><small>工作区和阅读背景</small></span>
+            <output for="appearance-background" data-hex="background">#F4F6F2</output>
+          </label>
+          <label class="color-field" for="appearance-primary">
+            <input id="appearance-primary" name="primary" type="color" value="#21694e" />
+            <span><strong>第一引导色</strong><small>主要按钮、链接和选中控件</small></span>
+            <output for="appearance-primary" data-hex="primary">#21694E</output>
+          </label>
+          <label class="color-field" for="appearance-secondary">
+            <input id="appearance-secondary" name="secondary" type="color" value="#132a21" />
+            <span><strong>第二引导色</strong><small>侧栏和次级操作</small></span>
+            <output for="appearance-secondary" data-hex="secondary">#132A21</output>
+          </label>
+        </div>
+        <div class="font-settings">
+          <h2>界面字号</h2>
+          <div class="font-controls">
+            <input id="appearance-font-slider" type="range" min="12" max="24" step="1" value="14" aria-label="调整字号（像素）" />
+            <label class="font-value"><input id="appearance-font-size" name="font_size_px" type="number" min="12" max="24" step="1" value="14" required aria-label="输入字号（像素）" /><span aria-hidden="true">px</span></label>
+          </div>
+          <p class="muted">12–24 px</p>
+        </div>
+        <div class="row gap appearance-actions">
+          <button type="submit" class="btn primary" id="appearance-save">保存外观</button>
+          <button type="button" class="btn ghost" id="appearance-reset">恢复默认</button>
+        </div>
+      </fieldset>
+      <p id="appearance-status" class="muted" role="status"></p>
+    </form>
+    <section class="card appearance-preview" aria-labelledby="appearance-preview-heading">
+      <div class="card-head"><h2 id="appearance-preview-heading">实时预览</h2></div>
+      <div class="theme-sample">
+        <div class="theme-sample-sidebar" aria-hidden="true"><span>M</span></div>
+        <div class="theme-sample-content">
+          <strong>阅读示例</strong>
+          <p>采集结果包含主题、回复和图片文字。</p>
+          <div class="row gap" aria-hidden="true"><span class="theme-chip primary-sample">主要操作</span><span class="theme-chip secondary-sample">次级操作</span></div>
+        </div>
       </div>
-      <div class="row gap">
-        <button id="btn-refresh-data" class="btn ghost">刷新</button>
-      </div>
-      <div id="thread-list" class="thread-list"></div>
-      <pre id="thread-preview" class="preview hidden"></pre>
     </section>
+    <form id="pruning-settings" class="card span-2">
+      <div class="card-head"><h2>剪枝留存</h2></div>
+      <p class="hint">默认保留剪枝时已经取得的内容。更改后用于新写入的记录。</p>
+      <label class="row gap"><input name="minimal" type="checkbox" disabled /> 剪枝只保留标题与链接</label>
+      <div class="row gap appearance-actions"><button type="submit" class="btn primary" disabled>保存剪枝设置</button><span class="muted" role="status"></span></div>
+    </form>
+  </div>
   </main>
-
-  <footer class="footer">Monitor MVP · Python 后端 + Electron 风格前端</footer>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

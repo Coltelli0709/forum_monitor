@@ -9,7 +9,7 @@ config/settings.json
 config/auth/
 
 # 采集数据（默认 storage_root）
-storage/
+/storage/
 
 # 前端
 frontend/node_modules/

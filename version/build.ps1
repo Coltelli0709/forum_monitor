@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$project = Join-Path (Split-Path $PSScriptRoot) 'monitor'
+$project = Split-Path $PSScriptRoot
 $frontend = Join-Path $project 'frontend'
 $build = Join-Path $PSScriptRoot '.build'
 $installed = Join-Path $build 'python-packages'

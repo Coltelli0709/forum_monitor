@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
 from backend.core.io_utils import read_json, write_json
+from backend.platforms.options import validate_source_options
 
 ROOT = Path(os.environ.get("MONITOR_RESOURCE_DIR") or Path(__file__).resolve().parents[2])
 PROJECT_ROOT = ROOT
@@ -38,10 +40,27 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def validate_appearance(appearance: Any) -> None:
+    if not isinstance(appearance, dict):
+        raise ValueError("外观设置必须是对象")
+    for key in ("background", "primary", "secondary"):
+        if key in appearance:
+            color = appearance[key]
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError(f"appearance.{key} 必须是 #RRGGBB 颜色")
+    if "font_size_px" in appearance:
+        size = appearance["font_size_px"]
+        if not _is_int(size) or not 12 <= size <= 24:
+            raise ValueError("字号需为 12–24 之间的整数像素")
+
+
 def validate_settings_patch(patch: Any) -> None:
     """校验前端提交的设置补丁，非法时抛 ValueError。"""
     if not isinstance(patch, dict):
         raise ValueError("设置补丁必须是 JSON 对象")
+    validate_source_options(patch)
+    if "appearance" in patch:
+        validate_appearance(patch["appearance"])
 
     if "storage_root" in patch:
         value = patch["storage_root"]
@@ -93,6 +112,8 @@ def validate_settings_patch(patch: Any) -> None:
             raise ValueError("filters 必须是对象")
         if "enabled" in filters and not isinstance(filters["enabled"], bool):
             raise ValueError("filters.enabled 必须是布尔值")
+        if "pruned_title_link_only" in filters and not isinstance(filters["pruned_title_link_only"], bool):
+            raise ValueError("filters.pruned_title_link_only 必须是布尔值")
         if "min_keyword_hits" in filters and (
             not _is_int(filters["min_keyword_hits"]) or not 1 <= filters["min_keyword_hits"] <= 100
         ):

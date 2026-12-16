@@ -124,6 +124,7 @@ class ThreadRecord:
     crawled_at: str = ""
     posts: list[Post] = field(default_factory=list)
     summary_only: bool = False
+    source_kind: str = "public"
 
     def to_dict(self) -> dict:
         return {
@@ -137,6 +138,7 @@ class ThreadRecord:
             "crawled_at": self.crawled_at,
             "posts": [post.to_dict() for post in self.posts],
             "summary_only": self.summary_only,
+            "source_kind": self.source_kind,
         }
 
     @classmethod
@@ -153,4 +155,5 @@ class ThreadRecord:
             crawled_at=str(data.get("crawled_at") or ""),
             posts=[Post.from_dict(x) for x in (data.get("posts") or []) if isinstance(x, dict)],
             summary_only=data.get("summary_only") is True,
+            source_kind=str(data.get("source_kind") or "public"),
         )

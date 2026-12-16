@@ -1,5 +1,11 @@
 {
   "storage_root": "storage",
+  "appearance": {
+    "background": "#f4f6f2",
+    "primary": "#21694e",
+    "secondary": "#132a21",
+    "font_size_px": 14
+  },
   "server": {
     "host": "127.0.0.1",
     "port": 8765
@@ -24,8 +30,25 @@
     "timeout_seconds": 15,
     "login_timeout_seconds": 300
   },
+  "tieba": {
+    "forum": "摄影",
+    "source_mode": "public",
+    "max_reply_pages": 3,
+    "download_images": true
+  },
+  "xiaohongshu": {
+    "keyword": "城市徒步",
+    "content_kind": "all",
+    "download_images": false
+  },
+  "qzone": {
+    "topic": "周末活动",
+    "content_kind": "moment",
+    "download_images": false
+  },
   "filters": {
     "enabled": true,
+    "pruned_title_link_only": false,
     "min_keyword_hits": 3,
     "skip_keywords": [
       "女朋友",

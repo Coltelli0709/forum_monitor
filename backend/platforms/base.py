@@ -16,7 +16,11 @@ from typing import Any
 from backend.core.models import ThreadRecord, ThreadSummary
 
 
-class PlatformLoginRequired(RuntimeError):
+class PlatformSourceUnavailable(RuntimeError):
+    """当前来源需要调整后才能继续采集。"""
+
+
+class PlatformLoginRequired(PlatformSourceUnavailable):
     """当前采集需要获得平台登录权限。"""
 
 

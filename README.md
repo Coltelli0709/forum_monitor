@@ -1,16 +1,16 @@
-# Monitor — 信息源监控（MVP：NGA）
+# Monitor — 信息采集工作台
 
 按 `monitor.md` 的 MVP 要求实现：
 
 - **Step 1**：点击「开始爬取」，需要登录时会打开浏览器、轮询登录状态，成功后自动开始持续采集；
 - **Step 2**：标题和楼主正文合计达到剪枝词阈值才跳过整帖，回复保留；
 - **Step 3**：图片 OCR 转文字（开源库 RapidOCR），输出时注明「图片提取文字：」；
-- **Step 4**：先接入 NGA（开放文字论坛）；小红书适配器留出扩展位（见 `platforms/registry.py`）。
+- **Step 4**：接入 NGA、百度贴吧和本地示例平台，支持切换采集来源。
 
 技术栈：Python 后端（FastAPI + Playwright + requests + RapidOCR）+ Electron 风格前端（`main.js` / `preload.js` / `renderer/`），
 也可以不经 Electron 直接用浏览器打开 `http://127.0.0.1:8765`。
 
-> `monitor.md` 为只读文档，本项目未修改它。
+功能完成情况和各平台当前的采集范围见 [开发进展报告](开发进展报告.md)。
 
 ---
 
@@ -53,7 +53,7 @@ monitor/
         ├── raw/               # 原始数据
         │   ├── threads/<tid>.json
         │   ├── images/<tid>/…
-        │   └── skipped.jsonl  # 被剪枝 skip 的帖子日志
+    │   └── skipped.jsonl  # 旧版剪枝日志，仍可在界面查看
         ├── cleaned/threads/   # 工序 1：清洗 / 过滤后数据
         ├── ocr/threads/       # 工序 2：图片 OCR 后数据
         ├── output/            # 工序 3：最终输出
@@ -84,15 +84,46 @@ npm start
 
 ## 使用流程
 
+左侧导航提供话题监视、账号工作台、大型集体资金意向观察、人员观察、剪枝记录与设置。
+
+在左侧「设置」中可用色盘调整背景、第一引导色和第二引导色，用滑块或数值输入调整 12–24 px 的界面字号。调整时实时预览，点击「保存外观」后重启也会生效。「恢复默认」可预览默认值，再保存即可应用到下次启动。
+
+- **示例匹配**使用虚构资料。调整线索和平台后会显示最多十个候选，分数表示线索重合度。示例互动按次数汇总为分组，支持改名、新建分组和调整账号归属。
+- **手动添加**用于本人或已获授权的公开主页。GitHub 支持读取公开简介与统计数据。小红书、抖音、微博支持保存主页链接并填写笔记。
+- 报告会写入当前保存路径下的 `reports/accounts/`。导航切换会保留本次打开应用中的编辑内容。
+
+### 监视模式
+
+页面顶部可切换平台。开始采集时会使用当前平台的来源设置，各平台在保存目录中使用独立子目录。
+
+| 平台 | 来源设置和采集方式 |
+| --- | --- |
+| NGA | 版块 ID，可登录或使用访客网页 |
+| 百度贴吧 | 吧名、公开网页或本地示例、回复页数。公开网页遇到安全验证时会提示 |
+| 小红书 | 关键词、笔记类型，运行本地示例笔记与评论 |
+| QQ 空间 | 主题、动态／日志／相册说明，运行本地示例与评论 |
+
+示例条目在列表和 Markdown 中标明来源。
+
 1. **开始爬取并登录**：点击「开始爬取」，未登录时会打开浏览器。手动完成 NGA 登录后，后端保存登录态、关闭登录窗口，并启动采集。「唤起窗口登录」也可单独使用。
    勾选「免登录采集」后会自动保存模式设置。可在设置中输入版块链接里的 `fid`。访客接口拒绝请求时，程序会尝试同一地址的普通网页。若网页也返回错误，控制台会显示此次请求的地址、状态码和 NGA 的提示。
 2. **设置**：可修改 storage 保存路径、爬取间隔、每轮抓取数和屏蔽关键词。相对路径以程序数据目录为准，源码运行时以项目根目录为准。桌面版支持通过目录选择器设置绝对路径。
    选完目录会自动保存。手动输入后可回车或点「保存路径」，重启后会读回已保存的路径。采集中的任务会在当前轮次结束后切到新目录，已有数据仍在原目录。
-3. **采集工序**：引擎依次拉列表、检查标题、抓取主题和分页回复、检查楼主正文、下载主楼和回复里的图片、执行 OCR 并输出。剪枝结果记录在 `raw/skipped.jsonl`。楼主正文达到阈值时，已抓取的详情保留在 `raw/threads/`。
+3. **采集工序**：引擎依次拉列表、检查标题、抓取主题和分页回复、检查楼主正文、下载主楼和回复里的图片、执行 OCR 并输出。剪枝停止后续下载和识别，并写入保存路径下的 `pruned/topics/`。
 4. **查看数据**：点击「已采集内容」中的条目预览 Markdown。各工序的 JSON 和最终输出可在所选 storage 路径下的 NGA 目录中查看。
+
+### 资金意向和人员观察
+
+- **资金意向观察**在单位目录按体量、行业、性质筛选，勾选单位并选择发布日期范围后采集官网。可补充自有单位、官网新闻或公告栏目，也可填写 RSS／Atom 地址。勾选只保留含资金意向词的内容，投资、融资、采购等关键词会作为保留依据。
+- **人员观察**可按行业、公司名称和姓名关键词查公开管理层资料及近期资讯。对于目录没有的公司，可填写官网管理层链接。公司官网读取公告内容，其他平台使用公开索引。每项来源都有状态，能查看候选证据链接、近期资讯、结果保存路径。
+- 两个模式按次运行，结果写入 `observations/<模式>/runs/`，界面重启后仍可查看最近一次。左侧「剪枝记录」可按模式复核。设置中的「剪枝只保留标题与链接」对新写入的记录生效。
 
 ## 架构说明（解耦方式）
 
+- 桌面外壳、共享请求和两套页面分别位于 `frontend/main.js`、`frontend/renderer/shared/` 和 `frontend/renderer/pages/`。账号工作台的示例数据、工作流、界面渲染、事件处理和报告生成各有模块。
+- 账号路由、GitHub 公开主页读取和账号报告写入分别在 `backend/api/accounts.py`、`backend/accounts/github.py` 和 `backend/output/account_report.py`。账号工作台通过设置存储读取当前保存路径。
+- 监视模式的来源字段在 `frontend/renderer/pages/topics/sources.js`，平台采集经 `backend/platforms/registry.py` 接入。贴吧的网页解析和请求分别位于 `backend/platforms/tieba/parser.py` 与 `backend/platforms/tieba/adapter.py`，三个新平台共用本地示例流程。
+- 观察页面在 `frontend/renderer/pages/observations/`，后端在 `backend/observations/`。单位目录、网页与订阅源解析、人员规则和任务落盘分别维护。所有模式的剪枝留存在 `backend/cleaning/archive.py`。
 - **登录 / 爬取 解耦**：`platforms/<platform>/login.py` 只负责产出登录态（Cookie 文件）；`crawler.py` 只消费 Cookie。
   `adapter.py` 把两者拼成 `PlatformAdapter` 接口。
 - **平台 / 引擎 解耦**：`crawler/engine.py` 只认 `PlatformAdapter`（`login_status / start_login / logout / list_threads / fetch_thread / fetch_image`），
@@ -131,4 +162,4 @@ npm start
   报错会显示在控制台「持续爬取」卡片里，届时只需要改 `platforms/nga/parser.py`。
 - OCR 首次处理图片时加载 RapidOCR 模型。初始化失败会显示在采集状态中，该帖子将在后续轮次重试。
 - 重新打包时，在 `version` 运行 `.\build.ps1`。可用 `-ElectronModules` 指定本机已有 Electron 和 electron-builder 的 `node_modules` 目录。
-- 小红书等闭源 App 平台为后续 Step 4 扩展位，按 `PlatformAdapter` 接口新增 `platforms/<platform>/` 即可。
+- 小红书和 QQ 空间的话题模式使用本地示例。真实平台采集可通过 `PlatformAdapter` 接入。

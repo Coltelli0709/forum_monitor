@@ -30,6 +30,8 @@ def render_markdown(record, settings: dict | None = None) -> str:
 
     lines: list[str] = [f"# {record.subject or '(无标题)'}", ""]
     lines.append(f"- 平台：{record.platform.upper()}")
+    if record.source_kind == "example":
+        lines.append("- 来源：本地示例数据")
     if record.url:
         lines.append(f"- 链接：{record.url}")
     if record.summary_only:
@@ -87,6 +89,7 @@ def export_thread(record, storage, settings: dict | None = None) -> Path:
         "output_path": str(dest),
         "posts": len(record.posts),
         "summary_only": record.summary_only,
+        "source_kind": record.source_kind,
         "capture_version": CAPTURE_VERSION,
         "images_ocr": images_ocr,
         "date": date_str,

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const readline = require("node:readline");
@@ -96,7 +96,16 @@ function createWindow(url) {
     },
   });
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const profileHosts = new Set([
+    "github.com", "xiaohongshu.com", "www.xiaohongshu.com", "douyin.com", "www.douyin.com", "weibo.com", "www.weibo.com",
+  ]);
+  mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+    const link = new URL(target);
+    if (link.protocol === "https:" && profileHosts.has(link.hostname) && !link.port && !link.username && !link.password) {
+      shell.openExternal(link.href).catch((error) => console.warn("Unable to open profile:", error.message));
+    }
+    return { action: "deny" };
+  });
   mainWindow.webContents.on("will-navigate", (event, target) => {
     if (new URL(target).origin !== url) event.preventDefault();
   });
@@ -121,6 +130,13 @@ if (!app.requestSingleInstanceLock()) {
           properties: ["openDirectory", "createDirectory"],
         });
         return result.canceled ? null : result.filePaths[0];
+      });
+      ipcMain.handle("links:open-public", async (event, value) => {
+        if (event.sender !== mainWindow?.webContents || new URL(event.senderFrame.url).origin !== url) return;
+        const target = new URL(value);
+        if (!["http:", "https:"].includes(target.protocol) || target.username || target.password
+            || target.port || !target.hostname.includes(".")) return;
+        await shell.openExternal(target.href);
       });
       await createWindow(url);
     } catch (error) {

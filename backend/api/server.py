@@ -14,6 +14,9 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.api.accounts import accounts_router
+from backend.api.observations import observations_router
+from backend.api.pruned import pruned_router
 from backend.core.io_utils import read_json, read_jsonl
 from backend.core.settings import PROJECT_ROOT, SettingsStore, validate_settings_patch
 from backend.crawler.engine import CrawlEngine
@@ -31,6 +34,9 @@ def create_app() -> FastAPI:
     engine = CrawlEngine(settings_store)
 
     app = FastAPI(title="Monitor Console API", version="1.0.0")
+    app.include_router(accounts_router(settings_store))
+    app.include_router(observations_router(settings_store))
+    app.include_router(pruned_router(settings_store))
 
     @app.middleware("http")
     async def same_origin_controls(request: Request, call_next):
@@ -127,7 +133,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=detail)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"保存设置失败：{exc}")
-        if "storage_root" in patch or {"guest_mode", "fid"}.intersection(patch.get("nga") or {}):
+        if {"storage_root", "tieba", "xiaohongshu", "qzone"}.intersection(patch) or {"guest_mode", "fid"}.intersection(patch.get("nga") or {}):
             engine.refresh_settings()
         return {
             "ok": True,
@@ -155,8 +161,10 @@ def create_app() -> FastAPI:
 
     # ---------- 爬取控制 ----------
     @app.post("/api/crawl/start")
-    def crawl_start():
-        return {"ok": True, "crawl": engine.start()}
+    def crawl_start(platform: str | None = Query(None)):
+        if platform is not None:
+            require_platform(platform)
+        return {"ok": True, "crawl": engine.start(platform)}
 
     @app.post("/api/crawl/stop")
     def crawl_stop():

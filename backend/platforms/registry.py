@@ -28,6 +28,8 @@ def _ensure_builtins() -> None:
         if _BUILTINS_LOADED:
             return
         from backend.platforms.nga import adapter as _nga_adapter  # noqa: F401
+        from backend.platforms.tieba import adapter as _tieba_adapter  # noqa: F401
+        from backend.platforms import xiaohongshu as _xiaohongshu_adapter, qzone as _qzone_adapter  # noqa: F401
 
         _BUILTINS_LOADED = True
 

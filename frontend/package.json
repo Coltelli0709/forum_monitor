@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.monitor.console",
-    "directories": { "output": "../../version" },
+    "directories": { "output": "../version" },
     "win": { "target": "portable", "signAndEditExecutable": false },
     "portable": { "artifactName": "v1.exe" },
     "files": [
@@ -26,7 +26,7 @@
     "extraResources": [
       { "from": "renderer", "to": "frontend/renderer" },
       { "from": "../config/default.json", "to": "config/default.json" },
-      { "from": "../../version/.build/backend/monitor-backend", "to": "monitor-backend" }
+      { "from": "../version/.build/backend/monitor-backend", "to": "monitor-backend" }
     ]
   }
 }
