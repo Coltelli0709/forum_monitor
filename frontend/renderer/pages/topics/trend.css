@@ -1,0 +1,20 @@
+.trend-header { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.trend-header h2 { font-size: 1.1429rem; margin-bottom: 3px; }
+.trend-ranges { display: flex; flex-wrap: wrap; gap: 5px; }
+.trend-ranges [aria-pressed="true"] { background: var(--mint); border-color: var(--primary-border); }
+.trend-empty { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 132px; text-align: center; border: 1px dashed var(--primary-border); border-radius: var(--radius); color: var(--muted); background: var(--control); font-size: .9rem; }
+.trend-empty strong { color: var(--ink); }
+.trend-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.trend-totals > div { display: grid; gap: 2px; border: 1px solid var(--line); border-radius: calc(9px * var(--ui-roundness)); background: var(--control); padding: 5px 11px 7px; }
+.trend-totals .trend-total { background: var(--mint); border-color: var(--primary-border); }
+.trend-totals span { color: var(--muted); font-size: .83rem; }
+.trend-totals strong { font-size: 1.42rem; line-height: 1.16; font-variant-numeric: tabular-nums; }
+.trend-legend { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 5px 13px; margin: 0 7px 6px; color: var(--muted); font-size: .81rem; }
+.trend-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.trend-legend span::before { content: ""; width: 12px; border-top: 2px solid var(--ink); }
+.trend-legend span:nth-child(2)::before { border-color: var(--primary); }
+.trend-legend span:nth-child(3)::before { border-top: 2px dashed var(--warn); }
+.trend-plot { border: 1px solid var(--line); border-radius: calc(9px * var(--ui-roundness)); background: var(--control); }
+.trend-plot canvas { display: block; width: 100%; height: clamp(164px, 19vw, 245px); }
+.trend-point { min-height: 1.35em; margin-top: 7px; color: var(--muted); text-align: right; font-size: .83rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) { .trend-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .trend-point { text-align: left; } }

@@ -14,18 +14,19 @@ const catalog = {
     ],
   },
   xiaohongshu: {
-    name: "小红书", mark: "红", tone: "rose", detail: "关键词笔记示例",
-    hint: "按关键词与笔记类型生成本地示例，供你查看采集和保存流程。",
+    name: "小红书", mark: "红", tone: "rose", detail: "公开笔记",
+    hint: "按关键词搜索公开笔记，或直接填完整的笔记链接。读取受限时可使用自己在本机登录的平台会话。",
     fields: [
       { key: "keyword", label: "话题关键词", fallback: "城市徒步" },
+      { key: "entry_url", label: "公开笔记链接（可选）", fallback: "", optional: true, maxLength: 1000 },
       { key: "content_kind", label: "笔记类型", fallback: "all", options: { all: "全部笔记", photo: "图文笔记", video: "视频笔记" } },
     ],
   },
   qzone: {
-    name: "QQ 空间", mark: "Q", tone: "gold", detail: "按动态类型试采",
-    hint: "填写主题并选择动态、日志或相册说明。此处使用本地示例资料。",
+    name: "QQ 空间", mark: "Q", tone: "gold", detail: "按公开空间采集",
+    hint: "填写公开空间地址或 QQ 号，选择要读取的内容类型。也可直接填公开日志或说说链接。",
     fields: [
-      { key: "topic", label: "主题", fallback: "周末活动" },
+      { key: "space", label: "公开空间链接或 QQ 号", fallback: "", maxLength: 1000 },
       { key: "content_kind", label: "内容类型", fallback: "moment", options: { moment: "动态", journal: "日志", album: "相册说明" } },
     ],
   },
@@ -61,7 +62,7 @@ export function createSourcePicker({ nav, fields, hint, badge, login, onSelect }
       label.textContent = field.label;
       const control = document.createElement(field.options ? "select" : "input");
       control.id = field.id ?? `input-${id}-${field.key}`;
-      control.required = true;
+      control.required = !field.optional;
       if (field.options) {
         for (const [value, text] of Object.entries(field.options)) control.add(new Option(text, value));
       } else if (field.type === "number") {
@@ -71,7 +72,7 @@ export function createSourcePicker({ nav, fields, hint, badge, login, onSelect }
         if (field.max !== undefined) control.max = String(field.max);
       } else {
         control.type = "text";
-        control.maxLength = 80;
+        control.maxLength = field.maxLength || 80;
       }
       control.value = field.fallback;
       control.disabled = true;
@@ -86,11 +87,11 @@ export function createSourcePicker({ nav, fields, hint, badge, login, onSelect }
   function render() {
     for (const [id, button] of buttons) button.setAttribute("aria-pressed", id === active);
     for (const [id, { form }] of forms) form.hidden = id !== active;
-    login.hidden = active !== "nga";
+    login.hidden = active === "tieba";
+    login.querySelector(".guest-mode").hidden = active !== "nga";
     hint.textContent = catalog[active].hint;
-    const example = active === "xiaohongshu" || active === "qzone" ||
-      (active === "tieba" && forms.get(active).controls.get("source_mode").value === "example");
-    badge.textContent = example ? "本地示例" : active === "tieba" ? "公开网页" : "论坛采集";
+    const example = active === "tieba" && forms.get(active).controls.get("source_mode").value === "example";
+    badge.textContent = example ? "本地示例" : active === "nga" ? "论坛采集" : "公开网页";
   }
 
   fields.addEventListener("change", render);

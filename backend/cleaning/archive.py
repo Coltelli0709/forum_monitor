@@ -3,7 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import unquote
 
-from backend.core.io_utils import now_iso, read_json, read_jsonl, write_json
+from backend.core.io_utils import now_iso, read_json, read_jsonl, write_json, write_text
 from backend.storage.manager import StorageManager
 
 MODES = ("topics", "accounts", "funds", "people")
@@ -12,6 +12,19 @@ MODES = ("topics", "accounts", "funds", "people")
 def _source_folder(source: str) -> str:
     return "source-" + "".join(f"%{ord(char):02X}" if char in '%<>:"/\\|?*. ' or ord(char) < 32 else char
                                for char in source)
+
+
+def _captured_text(record: dict) -> str:
+    if record.get("content"):
+        return str(record["content"])
+    if record.get("posts"):
+        parts = []
+        for post in record["posts"]:
+            images = [image.get("ocr_text") or image.get("url") for image in post.get("images", [])]
+            parts.append("\n".join(filter(None, (post.get("author"), post.get("content"), *images))))
+        return "\n\n".join(parts)
+    fields = ("published", "person", "company", "handle", "count", "replies", "author")
+    return "\n".join(str(record[field]) for field in fields if record.get(field))
 
 
 class PrunedArchive:
@@ -26,8 +39,16 @@ class PrunedArchive:
         folder = self.root / mode / _source_folder(source)
         identity = sha256((key or url or title).encode()).hexdigest()
         record = {"title": title, "url": url}
+        markdown = "# " + " ".join(title.split()) + "\n\n" + url + "\n"
         if not self.title_link_only:
-            record.update(reason=reason, stage=stage, captured=captured or {}, recorded_at=now_iso())
+            record.update(reason=reason, stage=stage, recorded_at=now_iso())
+            markdown += "\n" + reason + "\n"
+            body = _captured_text(captured or {})
+            if body:
+                markdown += "\n## 已取得的内容\n\n"
+                record["body_start"] = len(markdown)
+                markdown += body.rstrip() + "\n"
+        write_text(folder / f"{identity}.md", markdown)
         write_json(folder / f"{identity}.json", record)
 
     def list(self, mode: str, source: str | None = None, limit: int = 100) -> tuple[list[dict], int]:
@@ -47,6 +68,13 @@ class PrunedArchive:
         for _, file, label in recent[:limit]:
             record = read_json(file)
             if isinstance(record, dict):
+                offset = record.pop("body_start", None)
+                if isinstance(offset, int):
+                    try:
+                        main = file.with_suffix(".md").read_text(encoding="utf-8")
+                        record["captured"] = {"content": main[offset:].strip()}
+                    except OSError:
+                        pass
                 rows.append({**record, "mode": file.parent.parent.name, "source": label})
 
         legacy = []

@@ -1,39 +1,45 @@
 import { api } from "../../shared/api.js";
-import { exampleQuery } from "./demo-data.js";
+import { collectionJob } from "../../shared/job.js";
 import { buildReport } from "./report.js";
 import { renderAccounts } from "./view.js";
-import { clueKeys, groupLabel, moveMember, organizeSampleRelations, parseAccountLink, rankSamples } from "./workflow.js";
+import { moveMember, parseAccountLink, platforms, platformLabel } from "./workflow.js";
 
 function newWorkspace(mode) {
-  const query = { ...exampleQuery, platforms: [...exampleQuery.platforms] };
   return {
-    mode, query, step: 1, reached: 1, url: "", message: "", error: false,
-    candidates: mode === "demo" ? rankSamples(query).candidates : [],
-    selected: new Set(), profiles: [], profileCache: new Map(), activeProfile: "",
-    groups: [], nextGroup: 1, relationsBuilt: false, exported: null, exporting: false,
+    mode, query: { keyword: "", platforms: platforms.map((item) => item.id), days: 30 }, step: 1, reached: 1,
+    url: "", candidates: [], selected: new Set(), profiles: [], profileCache: new Map(), activeProfile: "",
+    groups: [], nextGroup: 1, exported: null, exporting: false, message: "", error: false, sources: [], path: "",
   };
 }
 
 export function mountAccounts(root) {
-  const workspaces = { demo: newWorkspace("demo"), manual: newWorkspace("manual") };
-  let mode = "demo";
+  const workspaces = { search: newWorkspace("search"), manual: newWorkspace("manual") };
+  let mode = "search";
+  let busy = "idle";
+  let jobMessage = "";
+  const sessions = new Map();
   const current = () => workspaces[mode];
+  const active = () => busy === "running" || busy === "stopping";
+  const job = collectionJob("/api/accounts", ({ state }) => {
+    if (busy === state) return;
+    busy = state;
+    jobMessage = { running: "正在采集…", stopping: "正在停止，等待当前请求结束…", stopped: "已停止采集" }[state] || "";
+    render();
+  });
 
   function render() {
     const state = current();
-    const focusedNote = document.activeElement?.name === "profile-note" && root.contains(document.activeElement)
-      ? document.activeElement : null;
-    const selection = focusedNote ? [focusedNote.selectionStart, focusedNote.selectionEnd] : null;
+    const note = document.activeElement?.name === "profile-note" && root.contains(document.activeElement) ? document.activeElement : null;
+    const selection = note ? [note.selectionStart, note.selectionEnd] : null;
+    const sessionOpen = root.querySelector(".account-sessions")?.open;
     const listScroll = root.querySelector(".candidate-list")?.scrollTop;
-    renderAccounts(root, state, mode, state.step === 4 ? buildReport(state) : null);
-    if (listScroll) {
-      const list = root.querySelector(".candidate-list");
-      if (list) list.scrollTop = listScroll;
-    }
+    renderAccounts(root, state, mode, state.step === 4 ? buildReport(state) : null, { busy, jobMessage, sessions, sessionOpen });
+    const list = root.querySelector(".candidate-list");
+    if (list && listScroll) list.scrollTop = listScroll;
     if (selection) {
-      const note = root.querySelector('[name="profile-note"]');
-      note?.focus({ preventScroll: true });
-      note?.setSelectionRange(...selection);
+      const replacement = root.querySelector('[name="profile-note"]');
+      replacement?.focus({ preventScroll: true });
+      replacement?.setSelectionRange(...selection);
     }
   }
 
@@ -49,64 +55,61 @@ export function mountAccounts(root) {
     notify(state, "");
   }
 
-  async function savePruned(state, stage, rows) {
-    if (!rows.length) return;
-    try {
-      await api("/api/pruned/accounts", { method: "POST", body: { stage, rows } });
-    } catch (error) {
-      notify(state, "剪枝记录保存失败，" + error.message, true);
-    }
-  }
-
   function resetDownstream(state) {
     state.reached = 1;
     state.groups = [];
-    state.relationsBuilt = false;
     state.nextGroup = 1;
     state.exported = null;
   }
 
-  async function loadGitHub(state, profile) {
-    profile.status = "loading";
-    profile.error = "";
-    if (current() === state) render();
+  async function run(state, body, onResult) {
+    if (active()) return;
+    busy = "running";
+    jobMessage = "正在采集…";
+    notify(state, "");
     try {
-      const result = await api("/api/accounts/github/profile", { method: "POST", body: { handle: profile.handle } });
-      Object.assign(profile, result, { status: "ready" });
+      const result = await job.run(body);
+      if (result) {
+        state.path = result.path;
+        state.sources = result.sources || [];
+        onResult(result);
+      }
     } catch (error) {
-      profile.status = "error";
-      profile.error = error.message;
+      notify(state, error.message, true);
+    } finally {
+      if (active()) busy = "idle";
+      render();
     }
-    if (current() === state) render();
+  }
+
+  async function loadProfiles(state, profiles) {
+    await run(state, { kind: "profiles", days: state.query.days, profiles }, ({ items }) => {
+      for (const result of items) {
+        const profile = state.profileCache.get(result.id);
+        if (profile) Object.assign(profile, result);
+      }
+    });
   }
 
   function openProfiles(state) {
     state.profiles = state.candidates.filter((row) => state.selected.has(row.id)).map((row) => {
       if (!state.profileCache.has(row.id)) state.profileCache.set(row.id, { ...row, note: "" });
-      const profile = state.profileCache.get(row.id);
-      if (row.score != null) profile.score = row.score;
-      return profile;
+      return state.profileCache.get(row.id);
     });
     if (!state.profiles.length) return;
     if (!state.profiles.some((profile) => profile.id === state.activeProfile)) state.activeProfile = state.profiles[0].id;
     go(state, 2);
-    if (state.mode === "manual") {
-      for (const profile of state.profiles) {
-        if (profile.platform === "github" && !profile.status) loadGitHub(state, profile);
-      }
-    }
+    loadProfiles(state, state.profiles);
   }
 
   function openRelations(state) {
-    if (state.mode !== "demo") return;
-    if (!state.relationsBuilt) {
-      const { groups, pruned } = organizeSampleRelations(state.profiles);
-      state.groups = groups;
-      savePruned(state, "示例互动筛选", pruned);
-      state.nextGroup = state.groups.length + 1;
-      state.relationsBuilt = true;
-    }
+    const targets = state.profiles.filter((profile) => profile.status === "ready" && profile.platform !== "github" && profile.activities?.length);
     go(state, 3);
+    if (!targets.length) return notify(state, "已核验主页没有可展开的社交动态");
+    run(state, { kind: "relations", profiles: targets }, ({ groups }) => {
+      state.groups = groups;
+      state.nextGroup = groups.length + 1;
+    });
   }
 
   async function downloadReport(state) {
@@ -123,6 +126,25 @@ export function mountAccounts(root) {
     }
   }
 
+  async function refreshSession(platform, action) {
+    const base = "/api/accounts/session/" + platform;
+    try {
+      let status = await api(base + (action ? "/" + action : ""), action ? { method: "POST" } : {});
+      sessions.set(platform, status);
+      render();
+      while (status.state === "pending" && sessions.get(platform) === status) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (sessions.get(platform) !== status) return;
+        status = await api(base);
+        sessions.set(platform, status);
+        render();
+      }
+    } catch (error) {
+      sessions.set(platform, { message: error.message });
+      render();
+    }
+  }
+
   root.addEventListener("submit", (event) => {
     const type = event.target.dataset.form;
     if (!type) return;
@@ -130,23 +152,19 @@ export function mountAccounts(root) {
     const state = current();
     const fields = new FormData(event.target);
     if (type === "rank") {
-      for (const key of clueKeys) state.query[key] = fields.get(key).trim();
-      state.query.platforms = fields.getAll("platform");
-      if (!state.query.platforms.length) return notify(state, "请至少选择一个平台", true);
-      if (!clueKeys.some((key) => state.query[key])) {
-        return notify(state, "请填写至少一条示例线索", true);
-      }
-      const { candidates, pruned } = rankSamples(state.query);
-      state.candidates = candidates;
-      state.selected = new Set(state.candidates.map((row) => row.id).filter((id) => state.selected.has(id)));
-      resetDownstream(state);
-      notify(state, "已匹配 " + state.candidates.length + " 个示例账号");
-      savePruned(state, "示例候选匹配", pruned);
+      state.query = { keyword: fields.get("keyword").trim(), platforms: fields.getAll("platform"), days: state.query.days };
+      if (!state.query.platforms.length || !state.query.keyword) return notify(state, "请填写关键词并至少选择一个平台", true);
+      run(state, { kind: "search", ...state.query }, ({ items }) => {
+        state.candidates = items;
+        state.selected = new Set(items.map((row) => row.id).filter((id) => state.selected.has(id)));
+        resetDownstream(state);
+        notify(state, `找到 ${items.length} 个公开候选`);
+      });
     } else if (type === "add") {
       try {
         const row = parseAccountLink(state.url);
         if (state.candidates.some((item) => item.id === row.id)) throw new Error("这个主页已经在候选列表中");
-        if (state.candidates.length >= 10) throw new Error("每次最多整理 10 个主页");
+        if (state.candidates.length >= 10) throw new Error("每次最多核验 10 个主页");
         state.candidates.push(row);
         state.selected.add(row.id);
         state.url = "";
@@ -158,11 +176,11 @@ export function mountAccounts(root) {
     }
   });
 
-  root.addEventListener("input", (event) => {
-    const input = event.target;
+  root.addEventListener("input", ({ target }) => {
+    const input = target;
     const state = current();
     if (input.name === "profile-url") state.url = input.value;
-    if (clueKeys.includes(input.name)) state.query[input.name] = input.value;
+    if (input.name === "keyword") state.query.keyword = input.value;
     if (input.name === "profile-note") {
       const profile = state.profileCache.get(state.activeProfile);
       if (profile) profile.note = input.value;
@@ -170,7 +188,7 @@ export function mountAccounts(root) {
     }
     if (input.name === "group-name") {
       const group = state.groups[Number(input.dataset.group)];
-      group.name = input.value.trim() || groupLabel(Number(input.dataset.group) + 1);
+      group.name = input.value.trim() || "分组 " + (Number(input.dataset.group) + 1);
       for (const option of root.querySelectorAll('[name="member-group"] option')) {
         if (option.value === input.dataset.group) option.textContent = group.name;
       }
@@ -178,20 +196,17 @@ export function mountAccounts(root) {
     }
   });
 
-  root.addEventListener("change", (event) => {
-    const input = event.target;
+  root.addEventListener("change", ({ target: input }) => {
     const state = current();
     if (input.name === "platform") {
       state.query.platforms = [...root.querySelectorAll('[name="platform"]:checked')].map((item) => item.value);
+    } else if (input.name === "days") {
+      state.query.days = Number(input.value);
     } else if (input.name === "candidate") {
       if (input.checked) state.selected.add(input.value);
       else state.selected.delete(input.value);
       resetDownstream(state);
       notify(state, "");
-      const replacement = [...root.querySelectorAll('[name="candidate"]')].find((item) => item.value === input.value);
-      replacement?.focus({ preventScroll: true });
-    } else if (input.name === "group-name") {
-      input.value = state.groups[Number(input.dataset.group)].name;
     } else if (input.name === "member-group") {
       const source = state.groups[Number(input.dataset.group)];
       const target = state.groups[Number(input.value)];
@@ -205,57 +220,49 @@ export function mountAccounts(root) {
   });
 
   root.addEventListener("click", async (event) => {
+    const link = event.target.closest("a[data-external]");
+    if (link && typeof window.desktop?.openPublicLink === "function") {
+      event.preventDefault();
+      window.desktop.openPublicLink(link.href).catch(console.error);
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (!button || button.disabled) return;
     const state = current();
     switch (button.dataset.action) {
-      case "mode":
-        mode = button.dataset.mode;
-        render();
+      case "mode": mode = button.dataset.mode; render(); break;
+      case "stop":
+        try { await job.stop(); } catch (error) { notify(state, "停止失败，" + error.message, true); }
         break;
-      case "step":
-        if (button.dataset.step === "3") openRelations(state);
-        else go(state, Number(button.dataset.step));
-        break;
-      case "reset":
-        workspaces.demo = newWorkspace("demo");
-        render();
-        break;
-      case "profiles":
-        openProfiles(state);
-        break;
-      case "profile":
-        state.activeProfile = state.profiles[Number(button.dataset.index)].id;
-        render();
-        break;
-      case "retry-profile":
-        loadGitHub(state, state.profileCache.get(state.activeProfile));
-        break;
-      case "relations":
-        openRelations(state);
-        break;
+      case "session": refreshSession(button.dataset.platform, button.dataset.command); break;
+      case "step": go(state, Number(button.dataset.step)); break;
+      case "profiles": openProfiles(state); break;
+      case "profile": state.activeProfile = state.profiles[Number(button.dataset.index)].id; render(); break;
+      case "retry-profile": loadProfiles(state, [state.profileCache.get(state.activeProfile)]); break;
+      case "relations": openRelations(state); break;
       case "add-group":
-        state.groups.push({ id: "manual-" + state.nextGroup, name: groupLabel(state.nextGroup++), members: [] });
+        state.groups.push({ id: "manual-" + state.nextGroup, name: "分组 " + state.nextGroup++, members: [] });
         state.exported = null;
         render();
         root.querySelector('.group-card:last-child [name="group-name"]')?.select();
         break;
-      case "report":
-        go(state, 4);
-        break;
-      case "export":
-        await downloadReport(state);
-        break;
+      case "report": go(state, 4); break;
+      case "export": await downloadReport(state); break;
       case "copy-path":
-        try {
-          await navigator.clipboard.writeText(state.exported.path);
-          notify(state, "已复制报告路径");
-        } catch {
-          notify(state, "可选中报告路径后手动复制", true);
-        }
+        try { await navigator.clipboard.writeText(state.exported.path); notify(state, "已复制报告路径"); }
+        catch { notify(state, "可选中报告路径后手动复制", true); }
         break;
     }
   });
 
   render();
+  for (const platform of platforms.filter((item) => item.id !== "github")) refreshSession(platform.id);
+  job.resume().then((result) => {
+    if (!result) return;
+    const state = workspaces.search;
+    if (result.kind === "search") state.candidates = result.items;
+    state.path = result.path;
+    state.sources = result.sources || [];
+    notify(state, "采集已完成，结果已保存");
+  }).catch((error) => notify(current(), error.message, true));
 }

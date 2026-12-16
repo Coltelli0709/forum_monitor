@@ -6,6 +6,7 @@
   <title>Monitor 控制台</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="pages/topics/styles.css" />
+  <link rel="stylesheet" href="pages/topics/trend.css" />
   <link rel="stylesheet" href="pages/accounts/styles.css" />
   <link rel="stylesheet" href="pages/settings/styles.css" />
   <link rel="stylesheet" href="pages/observations/styles.css" />
@@ -75,6 +76,31 @@
       </div>
       <div id="crawl-stats" class="stats"></div>
       <div id="crawl-error" class="error-box hidden"></div>
+    </section>
+
+    <section class="card span-2 crawl-trend" id="crawl-trend" aria-labelledby="crawl-trend-heading">
+      <div class="trend-header">
+        <div><h2 id="crawl-trend-heading">采集趋势</h2><p class="muted" data-trend-period></p></div>
+        <div class="trend-ranges" aria-label="趋势时间范围">
+          <button type="button" class="btn ghost" data-trend-window="0" aria-pressed="true">全程</button>
+          <button type="button" class="btn ghost" data-trend-window="900" aria-pressed="false">近 15 分钟</button>
+          <button type="button" class="btn ghost" data-trend-window="3600" aria-pressed="false">近 1 小时</button>
+        </div>
+      </div>
+      <div class="trend-empty" data-trend-empty><strong>等待采集</strong><span>开始爬取后，在这里查看当前任务的累计变化。</span></div>
+      <div data-trend-body hidden>
+        <div class="trend-totals">
+          <div class="trend-total"><span>累计处理</span><strong data-trend-stat="total">0</strong></div>
+          <div><span>已采集</span><strong data-trend-stat="kept">0</strong></div>
+          <div><span>已剪枝</span><strong data-trend-stat="pruned">0</strong></div>
+          <div><span>所选时段新增</span><strong data-trend-stat="new">0</strong></div>
+        </div>
+        <div class="trend-legend" aria-label="图例"><span>累计处理</span><span>已采集</span><span>已剪枝</span></div>
+        <div class="trend-plot">
+          <canvas tabindex="0" aria-label="采集累计折线图，按左右方向键查看时间点" aria-describedby="crawl-trend-point"></canvas>
+        </div>
+        <p class="trend-point" id="crawl-trend-point"></p>
+      </div>
     </section>
 
     <section class="card span-2" id="card-data">
@@ -153,6 +179,19 @@
           </div>
           <p class="muted">12–24 px</p>
         </div>
+        <div class="font-settings component-settings">
+          <h2>组件边框</h2>
+          <div class="corner-options" role="group" aria-label="边框样式">
+            <label><input type="radio" name="corner_style" value="rounded" checked /> 圆润</label>
+            <label><input type="radio" name="corner_style" value="square" /> 方正</label>
+          </div>
+          <div class="height-setting">
+            <label for="appearance-height">组件高度</label>
+            <output id="appearance-height-value" for="appearance-height">1.618 倍</output>
+            <input type="range" id="appearance-height" name="control_height_ratio" min="1" max="3" step="0.001" value="1.618" aria-describedby="appearance-height-hint" />
+          </div>
+          <p id="appearance-height-hint" class="muted">按钮和单行输入框的高度为各自字号的 1.0–3.0 倍。默认 1.618 倍。</p>
+        </div>
         <div class="row gap appearance-actions">
           <button type="submit" class="btn primary" id="appearance-save">保存外观</button>
           <button type="button" class="btn ghost" id="appearance-reset">恢复默认</button>
@@ -167,7 +206,7 @@
         <div class="theme-sample-content">
           <strong>阅读示例</strong>
           <p>采集结果包含主题、回复和图片文字。</p>
-          <div class="row gap" aria-hidden="true"><span class="theme-chip primary-sample">主要操作</span><span class="theme-chip secondary-sample">次级操作</span></div>
+          <div class="row gap" aria-hidden="true"><span class="btn primary">主要操作</span><span class="btn secondary-sample">次级操作</span></div>
         </div>
       </div>
     </section>

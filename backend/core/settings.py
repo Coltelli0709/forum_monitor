@@ -52,6 +52,12 @@ def validate_appearance(appearance: Any) -> None:
         size = appearance["font_size_px"]
         if not _is_int(size) or not 12 <= size <= 24:
             raise ValueError("字号需为 12–24 之间的整数像素")
+    if "corner_style" in appearance and appearance["corner_style"] not in ("rounded", "square"):
+        raise ValueError("组件边角需选择圆润或方正")
+    if "control_height_ratio" in appearance:
+        ratio = appearance["control_height_ratio"]
+        if not _is_number(ratio) or not 1 <= ratio <= 3:
+            raise ValueError("组件高度需为字号的 1.0–3.0 倍")
 
 
 def validate_settings_patch(patch: Any) -> None:

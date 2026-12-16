@@ -125,6 +125,7 @@ class ThreadRecord:
     posts: list[Post] = field(default_factory=list)
     summary_only: bool = False
     source_kind: str = "public"
+    prune_reason: str = ""
 
     def to_dict(self) -> dict:
         return {

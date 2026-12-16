@@ -25,6 +25,9 @@ try {
         if (-not (Test-Path (Join-Path $installed 'PyInstaller'))) {
             python -m pip install --target $installed -r (Join-Path $project 'requirements.txt') 'pyinstaller==6.22.3'
         }
+        if (-not (Test-Path (Join-Path $installed 'pymupdf'))) {
+            python -m pip install --target $installed 'PyMuPDF>=1.24,<2'
+        }
         $env:PYTHONPATH = $installed
         $pythonHome = & $python -c 'import sys; print(sys.base_prefix)'
         $condaDlls = Join-Path $pythonHome 'Library/bin'
@@ -39,7 +42,7 @@ try {
             --distpath (Join-Path $build 'backend') --workpath (Join-Path $build 'pyinstaller') `
             --specpath $build --paths $project --paths $installed `
             --collect-submodules uvicorn --collect-data playwright --collect-binaries onnxruntime `
-            --collect-data rapidocr --collect-submodules rapidocr.inference_engine.onnxruntime `
+            --collect-data rapidocr --collect-submodules rapidocr.inference_engine.onnxruntime --collect-all pymupdf `
             @sslBinaries (Join-Path $project 'backend/api/server.py')
     }
 

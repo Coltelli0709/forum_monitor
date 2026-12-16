@@ -1,15 +1,17 @@
 """Run the two observation workflows and persist their latest completed runs."""
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from threading import Lock
 from uuid import uuid4
 
 from backend.cleaning.archive import PrunedArchive
 from backend.cleaning.pipeline import CleaningPipeline
-from backend.core.io_utils import now_iso, read_json, write_json
+from backend.core.io_utils import now_iso
+from backend.core.jobs import Cancellation
 from backend.observations.official import scan_official, signal_tags
 from backend.observations.people import Person, SOURCES, context_reason, official_roster, people_from_news, search_index, unique_people
 from backend.observations.web import SourceError, fetch, public_url
+from backend.output.observations import latest_observation, persist_observation
+from backend.platforms.rendered import is_renderable, render_page
 
 
 class ObservationBusy(RuntimeError):
@@ -24,9 +26,10 @@ class Observations:
         self.locks = {mode: Lock() for mode in ("funds", "people")}
 
     def latest(self, mode: str):
-        return read_json(self.settings.storage_root_path() / "observations" / mode / "latest.json")
+        return latest_observation(self.settings.storage_root_path() / "observations" / mode)
 
-    def run(self, mode: str, query: dict) -> dict:
+    def run(self, mode: str, query: dict, cancel=None) -> dict:
+        token = cancel or Cancellation()
         lock = self.locks[mode]
         if not lock.acquire(blocking=False):
             raise ObservationBusy("这个模式正在采集，请等当前任务完成")
@@ -36,10 +39,12 @@ class Observations:
             run_id = uuid4().hex[:12]
             archive = PrunedArchive(root, settings)
             pipeline = CleaningPipeline(settings)
-            source_list, rows, persons = self._funds(query) if mode == "funds" else self._people(query)
+            source_list, rows, persons = self._funds(query, token) if mode == "funds" else self._people(query, token)
+            token.check()
             pruned = 0
             kept = []
             for article, attributes, rule in rows:
+                token.check()
                 data = {**asdict(article), **attributes}
                 decision = pipeline.check_text(f"{article.title}\n{article.content}", "关键词")
                 reason, stage = rule if rule else (decision.reason, decision.stage)
@@ -51,19 +56,28 @@ class Observations:
                     kept.append(data)
             kept.sort(key=lambda row: row["published"], reverse=True)
             folder = root / "observations" / mode
-            path = folder / "runs" / (run_id + ".json")
             result = {
                 "id": run_id, "completed_at": now_iso(), "query": query, "items": kept,
                 "pruned_count": pruned, "people": [asdict(person) for person in persons],
-                "sources": source_list, "path": str(path),
+                "sources": source_list,
             }
-            write_json(path, result)
-            write_json(folder / "latest.json", result)
-            return result
+            token.check()
+            return persist_observation(folder, mode, result)
         finally:
             lock.release()
 
-    def _funds(self, query):
+    def _pdf(self, token):
+        return token.wrap((lambda url: fetch(url, pdf=True)) if self.retrieve is fetch else self.retrieve)
+
+    def _scan(self, url, query, token):
+        render = None
+        if self.retrieve is fetch and is_renderable(url):
+            selector = '.news-list-layout .news-item, a[href*="/news/"]:not([href$="/news/"])' if "byd" in url else 'main article, a[href$=".pdf"], time'
+            render = lambda target: render_page(target, selector, token, news_dates=(query["start"], query["end"]))
+        return scan_official(token.wrap(self.retrieve), url, query["start"], query["end"],
+                             cancel=token, render=render, retrieve_pdf=self._pdf(token))
+
+    def _funds(self, query, token):
         organizations = {row.id: row for row in self.catalog.entries()}
         selected = [organizations.get(identifier) for identifier in dict.fromkeys(query["organizations"])]
         if not selected or any(row is None for row in selected):
@@ -71,7 +85,7 @@ class Observations:
 
         def scan(org):
             try:
-                articles, note = scan_official(self.retrieve, org.news_url, query["start"], query["end"])
+                articles, note = self._scan(org.news_url, query, token)
                 status = {"name": org.name, "count": len(articles), "status": "ok" if articles else "empty", "message": note}
             except SourceError as exc:
                 return {"name": org.name, "status": "error", "message": str(exc)}, []
@@ -86,11 +100,11 @@ class Observations:
                 found.append((article, {"source": org.name, "tags": tags}, rule))
             return status, found
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            scans = list(pool.map(scan, selected))
+        scans = list(token.map(scan, selected, 3))
         return [status for status, _ in scans], [row for _, rows in scans for row in rows], []
 
-    def _people(self, query):
+    def _people(self, query, token):
+        retrieve = token.wrap(self.retrieve)
         industry, company, name = (query[key].strip() for key in ("industry", "company", "name"))
         if not any((industry, company, name)):
             raise ValueError("请选行业或填写公司名、姓名关键词")
@@ -113,19 +127,18 @@ class Observations:
             label, url = source
             display = label or "指定管理层页面"
             try:
-                found = official_roster(self.retrieve, url, label)
+                found = official_roster(retrieve, url, label, retrieve_pdf=self._pdf(token))
                 return {"name": display, "count": len(found), "status": "ok" if found else "empty",
                         "message": "官网管理资料" if found else "未提取到职级和姓名配对"}, found
             except SourceError as exc:
                 return {"name": display, "status": "error", "message": str(exc)}, []
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for status, found in pool.map(roster, roster_sources):
-                source_list.append(status)
-                people.extend(found)
+        for status, found in token.map(roster, roster_sources, 4):
+            source_list.append(status)
+            people.extend(found)
         if company and not any(not name or name.casefold() in person.name.casefold() for person in people):
             try:
-                articles, _ = search_index(self.retrieve, company + " 高管", "news", query["start"], query["end"])
+                articles, _ = search_index(retrieve, company + " 高管", "news", query["start"], query["end"])
                 people.extend(people_from_news(articles, company))
                 source_list.append({"name": "公开报道 · 职级线索", "status": "ok" if people else "empty",
                                     "message": "报道提到的职级需核验" if people else "未提取到职级线索"})
@@ -154,7 +167,7 @@ class Observations:
 
             def official(organization):
                 try:
-                    articles, note = scan_official(self.retrieve, organization.news_url, query["start"], query["end"])
+                    articles, note = self._scan(organization.news_url, query, token)
                     matches = [(article, person) for article in articles for person in people
                                if person.company == organization.name and person.name.casefold() in (article.title + article.content).casefold()]
                     status = {"name": f"公司官网 · {organization.name}", "count": len(matches),
@@ -163,19 +176,18 @@ class Observations:
                 except SourceError as exc:
                     return {"name": f"公司官网 · {organization.name}", "status": "error", "message": str(exc)}, []
 
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                for status, matches in pool.map(official, targets):
-                    source_list.append(status)
-                    for article, person in matches:
-                        details = {"source": "公司官网", "person": person.name, "company": person.company}
-                        distinct[("公司官网", article.url, person.name, person.company)] = (article, details, None)
+            for status, matches in token.map(official, targets, 3):
+                source_list.append(status)
+                for article, person in matches:
+                    details = {"source": "公司官网", "person": person.name, "company": person.company}
+                    distinct[("公司官网", article.url, person.name, person.company)] = (article, details, None)
 
         def search(task):
             person, platform = task
             label = SOURCES[platform][0]
             display = f"{person.name} · {label}"
             try:
-                found, undated = search_index(self.retrieve, person.name, platform, query["start"], query["end"])
+                found, undated = search_index(retrieve, person.name, platform, query["start"], query["end"])
                 status = {"name": display, "count": len(found), "status": "ok" if found else "empty",
                           "message": f"公开索引 · {undated} 条无发布日期" if undated else "公开索引"}
                 rows = []
@@ -187,10 +199,9 @@ class Observations:
             except SourceError as exc:
                 return {"name": display, "status": "error", "message": str(exc)}, []
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            for status, rows in pool.map(search, tasks):
-                source_list.append(status)
-                for article, attributes, rule in rows:
-                    key = (attributes["source"], article.url, attributes["person"], attributes["company"])
-                    distinct.setdefault(key, (article, attributes, rule))
+        for status, rows in token.map(search, tasks, 8):
+            source_list.append(status)
+            for article, attributes, rule in rows:
+                key = (attributes["source"], article.url, attributes["person"], attributes["company"])
+                distinct.setdefault(key, (article, attributes, rule))
         return source_list, list(distinct.values()), people

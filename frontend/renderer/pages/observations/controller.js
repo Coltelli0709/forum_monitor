@@ -1,5 +1,6 @@
 import { api } from "../../shared/api.js";
 import { element } from "../../shared/dom.js";
+import { collectionJob } from "../../shared/job.js";
 import { publicLink } from "../../shared/public-link.js";
 import { renderObservation, renderResult } from "./view.js";
 
@@ -30,11 +31,30 @@ function mountPage(root, mode, refreshCatalog) {
   const funds = mode === "funds";
   const form = root.querySelector("[data-observe]");
   const submit = form.querySelector("[type=submit]");
+  const stop = form.querySelector("[data-stop]");
   const status = form.querySelector("[data-run-status]");
   const selected = new Set();
   let organizations = [];
   let loading = true;
   let running = false;
+  const job = collectionJob(endpoint + mode, ({ state }) => {
+    running = state === "running" || state === "stopping";
+    stop.disabled = state !== "running";
+    updateAction();
+    form.setAttribute("aria-busy", String(running));
+    if (state === "running") setMessage(status, funds ? "正在读取官网栏目和详情…" : "正在找候选人员并读取公开索引…");
+    if (state === "stopping") setMessage(status, "正在停止，等待当前请求结束…");
+    if (state === "stopped") setMessage(status, "已停止采集");
+  });
+  stop.addEventListener("click", async () => {
+    stop.disabled = true;
+    try {
+      await job.stop();
+    } catch (error) {
+      stop.disabled = !running;
+      setMessage(status, "停止失败，" + error.message, true);
+    }
+  });
 
   function chooseRange(days) {
     const end = new Date();
@@ -151,9 +171,11 @@ function mountPage(root, mode, refreshCatalog) {
     form.setAttribute("aria-busy", "true");
     setMessage(status, funds ? "正在读取官网栏目和详情…" : "正在找候选人员并读取公开索引…");
     try {
-      const result = await api(endpoint + mode + "/run", { method: "POST", body });
-      renderResult(root, result);
-      setMessage(status, `本次完成，采集 ${result.items.length} 条，剪枝 ${result.pruned_count} 条。`);
+      const result = await job.run(body);
+      if (result) {
+        renderResult(root, result);
+        setMessage(status, `本次完成，采集 ${result.items.length} 条，剪枝 ${result.pruned_count} 条。`);
+      }
     } catch (error) {
       setMessage(status, "采集失败，" + error.message, true);
     } finally {
@@ -185,6 +207,7 @@ function mountPage(root, mode, refreshCatalog) {
   api(endpoint + mode + "/latest").then(({ result }) => {
     if (!running) renderResult(root, result);
   }).catch((error) => setMessage(status, "读取上次结果失败，" + error.message, true));
+  job.resume().then((result) => renderResult(root, result)).catch((error) => setMessage(status, error.message, true));
   return { catalog, handleError: (error) => setMessage(status, "读取目录失败，" + error.message, true) };
 }
 

@@ -66,7 +66,8 @@ export function renderObservation(root, mode) {
         ${dates()}
         <label class="row gap observation-toggle"><input type="checkbox" name="${funds ? "signals_only" : "prune_namesakes"}" ${funds ? "" : "checked"} /> ${funds ? "只保留含资金意向词的内容" : "剪枝疑似同名和单位不符的资讯"}</label>
         <p class="hint">${funds ? "意向词包括投资、融资、采购、合作等。结果会标出命中类别。" : "会检查人名附近是否出现其他工作室或公司，并保留剪枝记录供复核。"}</p>
-        <button class="btn primary" type="submit" disabled>${funds ? "采集官网内容" : "开始人员观察"}</button>
+        <div class="row gap"><button class="btn primary" type="submit" disabled>${funds ? "采集官网内容" : "开始人员观察"}</button>
+        <button class="btn danger" type="button" data-stop disabled>停止</button></div>
         <p class="muted observation-status" role="status" data-run-status></p>
       </section>
     </form>

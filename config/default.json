@@ -4,7 +4,9 @@
     "background": "#f4f6f2",
     "primary": "#21694e",
     "secondary": "#132a21",
-    "font_size_px": 14
+    "font_size_px": 14,
+    "corner_style": "rounded",
+    "control_height_ratio": 1.618
   },
   "server": {
     "host": "127.0.0.1",
@@ -38,13 +40,14 @@
   },
   "xiaohongshu": {
     "keyword": "城市徒步",
+    "entry_url": "",
     "content_kind": "all",
-    "download_images": false
+    "download_images": true
   },
   "qzone": {
-    "topic": "周末活动",
+    "space": "",
     "content_kind": "moment",
-    "download_images": false
+    "download_images": true
   },
   "filters": {
     "enabled": true,

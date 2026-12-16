@@ -1,9 +1,11 @@
 import { api } from '../../shared/api.js';
 import { createSourcePicker, platformName } from './sources.js';
+import { mountTrend } from './trend.js';
 
 export function mountTopics() {
 
   const $ = (id) => document.getElementById(id);
+  const updateTrend = mountTrend($("crawl-trend"));
 
   let loginState = "idle";
   let settingsLoaded = false;
@@ -83,6 +85,7 @@ export function mountTopics() {
 
   function renderCrawl(crawl) {
     crawl = crawl || {};
+    const previous = lastCrawl;
     lastCrawl = crawl;
     const platforms = crawl.platforms || [];
     const selected = platforms.includes(source.platform);
@@ -96,6 +99,10 @@ export function mountTopics() {
     $("btn-crawl-start").textContent = running ? "任务进行中…" : "开始爬取";
     $("btn-crawl-stop").disabled = !running;
     const current = selected ? crawl : {};
+    updateTrend(current);
+    if (current.kept_total > 0 && (current.kept_total !== previous.kept_total || current.started_at !== previous.started_at)) {
+      loadThreads();
+    }
 
     const items = [
       ["状态", running ? "运行中" : "已停止"],
@@ -327,7 +334,7 @@ export function mountTopics() {
       const st = await api("/api/status");
       setPill($("backend-pill"), "后端已连接", "pill-ok");
       const platforms = st.platforms || {};
-      if (platforms.nga) renderLogin(platforms.nga.login || {});
+      if (platforms[source.platform]) renderLogin(platforms[source.platform].login || {});
       renderCrawl(st.crawl || {});
       if (!settingsLoaded) await loadSettings();
     } catch (err) {
@@ -338,18 +345,20 @@ export function mountTopics() {
   // ---------- 事件绑定 ----------
   function bindEvents() {
     $("btn-login-start").addEventListener("click", async () => {
+      const platform = source.platform;
       try {
-        const res = await api("/api/login/nga/start", { method: "POST" });
-        renderLogin(res.login || {});
+        const res = await api(`/api/login/${platform}/start`, { method: "POST" });
+        if (platform === source.platform) renderLogin(res.login || {});
       } catch (err) {
         $("login-status").textContent = "唤起登录失败：" + err.message;
       }
     });
 
     $("btn-logout").addEventListener("click", async () => {
+      const platform = source.platform;
       try {
-        const res = await api("/api/login/nga/logout", { method: "POST" });
-        renderLogin(res.login || {});
+        const res = await api(`/api/login/${platform}/logout`, { method: "POST" });
+        if (platform === source.platform) renderLogin(res.login || {});
       } catch (err) {
         $("login-status").textContent = "退出登录失败：" + err.message;
       }

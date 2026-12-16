@@ -4,7 +4,8 @@ from datetime import date, timedelta
 import re
 from urllib.parse import urlencode
 
-from backend.observations.official import Article, LINK_DATE, anchors, date_in, feed_items, read_article, structured_data
+from backend.observations.documents import is_pdf_link, pdf_text
+from backend.observations.official import Article, LINK_DATE, anchors, attachment_links, date_in, feed_items, read_article, structured_data
 from backend.observations.web import SourceError, same_site
 
 SOURCES = {
@@ -94,7 +95,18 @@ def _parse_roster(page, company: str) -> list[Person]:
     return unique_people(found)
 
 
-def official_roster(fetch, url: str, company: str) -> list[Person]:
+def _pdf_roster(retrieve, url: str, company: str) -> list[Person]:
+    text = pdf_text(retrieve(url).content)
+    pattern = re.compile(r"(?P<name>[\u3400-\u9fff]{2,4})\s*(?:先生|女士)[，,：:\s].{0,45}?(?P<role>" + ROLE.pattern + ")", re.I)
+    found = [Person(match["name"], match["role"], company, url, "官网 PDF 职级线索 · 待核验")
+             for match in pattern.finditer(text) if name_value(match["name"])]
+    return unique_people(found)[:20]
+
+
+def official_roster(fetch, url: str, company: str, *, retrieve_pdf=None) -> list[Person]:
+    retrieve_pdf = retrieve_pdf or fetch
+    if is_pdf_link(url):
+        return _pdf_roster(retrieve_pdf, url, company)
     page = fetch(url)
     people = _parse_roster(page, company)
     if people:
@@ -106,6 +118,12 @@ def official_roster(fetch, url: str, company: str) -> list[Person]:
             people.extend(_parse_roster(fetch(link), company))
         except SourceError:
             continue
+    if not people:
+        for link, _ in attachment_links(page)[:2]:
+            try:
+                people.extend(_pdf_roster(retrieve_pdf, link, company))
+            except SourceError:
+                continue
     return unique_people(people)
 
 

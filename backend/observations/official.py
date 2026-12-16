@@ -1,6 +1,5 @@
 """Read dated official notices from an HTML section or published feed."""
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 import json
@@ -10,6 +9,8 @@ from xml.etree import ElementTree
 
 from bs4 import BeautifulSoup
 
+from backend.core.jobs import Cancellation
+from backend.observations.documents import is_pdf_link, pdf_text
 from backend.observations.web import Page, SourceError, public_url, same_site
 
 DATE = re.compile(r"(?<!\d)(20\d{2})[年/.-](\d{1,2})[月/.-](\d{1,2})(?!\d)")
@@ -130,10 +131,10 @@ def _link_date(node, url: str) -> str:
 def _candidate_links(page: Page) -> list[Article]:
     articles: dict[str, Article] = {}
     for node, title, url in anchors(page):
-        if len(title) < 7 or urlsplit(url).path.lower().endswith((".pdf", ".zip", ".xlsx", ".doc", ".docx")):
+        if len(title) < 7 or urlsplit(url).path.lower().endswith((".zip", ".xlsx", ".doc", ".docx")):
             continue
         published = _link_date(node, url)
-        if published or len(title) >= 11:
+        if published or len(title) >= 11 or is_pdf_link(url):
             if url not in articles or published:
                 articles[url] = Article(title[:300], url, published)
     return sorted(articles.values(), key=lambda row: bool(row.published), reverse=True)
@@ -150,7 +151,7 @@ def read_article(page: Page, candidate: Article) -> Article:
     heading = document.select_one("article h1, main h1, h1")
     heading_text = heading.get_text(" ", strip=True) if heading else ""
     title = heading_text if len(heading_text) >= 7 else candidate.title
-    article = document.select_one("article, [itemprop='articleBody'], .TRS_Editor, .article-content, .articleContent, .article-body, .article-text, .article_content, main")
+    article = document.select_one("article, [itemprop='articleBody'], .TRS_Editor, .article-content, .articleContent, .article-body, .article-text, .article_content, .news-detail-content, .rich-text, main")
     if not published and (article or heading):
         region = article or heading.parent
         published = date_in(region.get_text(" ", strip=True)[:240])
@@ -167,24 +168,81 @@ def signal_tags(article: Article) -> list[str]:
     return [label for label, words in SIGNALS.items() if any(word in text for word in words)]
 
 
-def scan_official(fetch, url: str, start: str, end: str) -> tuple[list[Article], str]:
-    page = fetch(url)
+def attachment_links(page: Page):
+    found = {}
+    for node in page.parse().select("a[href], iframe[src], object[data], embed[src]"):
+        try:
+            url = public_url(urljoin(page.url, node.get("href") or node.get("src") or node.get("data") or ""))
+        except SourceError:
+            continue
+        if is_pdf_link(url) and same_site(url, page.url):
+            found.setdefault(url, node.get_text(" ", strip=True) or "PDF 附件")
+    return list(found.items())[:4]
+
+
+def scan_official(fetch, url: str, start: str, end: str, *, cancel=None, render=None, retrieve_pdf=None) -> tuple[list[Article], str]:
+    token = cancel or Cancellation()
+    retrieve_pdf = retrieve_pdf or fetch
+    rendered = False
+    try:
+        page = fetch(url) if not is_pdf_link(url) else retrieve_pdf(url)
+    except SourceError:
+        if render is None or is_pdf_link(url):
+            raise
+        page = render(url)
+        rendered = True
+
+    def read_pdf(target: str, article: Article):
+        content = pdf_text(retrieve_pdf(target).content)
+        filename = urlsplit(target).path
+        published = article.published or date_in(filename) or date_in(filename, LINK_DATE)
+        published = published or date_in(content[:500])
+        return replace(article, published=published, content=content)
+
+    if page.content.startswith(b"%PDF-"):
+        article = read_pdf(page.url, Article("官网 PDF 公告", page.url))
+        return ([article] if start <= article.published <= end else []), "PDF 文字层"
+
     feed = feed_items(page)
     candidates = [row for row, _ in feed if same_site(row.url, page.url)] if feed is not None else _candidate_links(page)
+    if not candidates and feed is None and render is not None and not rendered:
+        try:
+            page = render(url)
+            candidates = _candidate_links(page)
+            rendered = True
+        except SourceError as exc:
+            return [], f"普通网页没有候选；浏览器兜底失败：{exc}"
     candidates = [row for row in candidates if not row.published or start <= row.published <= end][:24]
 
     def read(candidate):
+        extracted = failed_pdf = 0
         try:
-            article = read_article(fetch(candidate.url), candidate)
-            return article if article.content else candidate, False
+            if is_pdf_link(candidate.url):
+                return read_pdf(candidate.url, candidate), False, 1, 0
+            detail = (Page(candidate.url, page.related[candidate.url], "text/html; charset=utf-8")
+                      if candidate.url in page.related else fetch(candidate.url))
+            article = read_article(detail, candidate)
+            extra = []
+            for target, label in attachment_links(detail):
+                try:
+                    content = read_pdf(target, article).content
+                    extra.append(f"### {label}\n\n{target}\n\n{content}")
+                    extracted += 1
+                except SourceError:
+                    failed_pdf += 1
+                    extra.append(f"PDF 未能提取文字 · {target}")
+            if extra:
+                article = replace(article, content="\n\n".join(filter(None, (article.content, *extra)))[:80_000])
+            return (article if article.content else candidate), False, extracted, failed_pdf
         except SourceError:
-            return candidate, True
+            return candidate, True, 0, int(is_pdf_link(candidate.url))
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        scanned = list(pool.map(read, candidates))
-    rows = [article for article, _ in scanned if start <= article.published <= end]
-    failed = sum(failed for _, failed in scanned)
-    undated = sum(not row.published for row, _ in scanned)
+    scanned = list(token.map(read, candidates, 4))
+    rows = [article for article, *_ in scanned if start <= article.published <= end]
+    failed = sum(row[1] for row in scanned)
+    pdfs = sum(row[2] for row in scanned)
+    skipped_pdfs = sum(row[3] for row in scanned)
+    undated = sum(not row[0].published for row in scanned)
     if not rows and feed is None:
         single = read_article(page, Article("官网公告", page.url))
         if start <= single.published <= end and single.content:
@@ -194,4 +252,8 @@ def scan_official(fetch, url: str, start: str, end: str) -> tuple[list[Article],
         note = "RSS / Atom · " + note
     if not candidates:
         note = "栏目或订阅源没有可扫描的候选链接；可换栏目或扩大日期范围"
+    if rendered:
+        note = "浏览器渲染 · " + note
+    if pdfs or skipped_pdfs:
+        note += f" · PDF 提取 {pdfs} 份，未提取 {skipped_pdfs} 份"
     return rows, note

@@ -22,6 +22,9 @@ def validate_source_options(patch: dict) -> None:
         for key, allowed in _CHOICES[platform].items():
             if key in options and (not isinstance(options[key], str) or options[key] not in allowed):
                 raise ValueError(f"{platform}.{key} 的选项无效")
+        link_key = {"xiaohongshu": "entry_url", "qzone": "space"}.get(platform)
+        if link_key in options and (not isinstance(options[link_key], str) or len(options[link_key]) > 1000):
+            raise ValueError(f"{platform}.{link_key} 需为最多 1000 字符的文本")
         if platform == "tieba" and "max_reply_pages" in options:
             pages = options["max_reply_pages"]
             if type(pages) is not int or not 1 <= pages <= 10:

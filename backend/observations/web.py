@@ -1,5 +1,5 @@
 """Bounded, unauthenticated retrieval for public website and feed sources."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import ip_address
 import re
 import socket
@@ -46,13 +46,15 @@ class Page:
     url: str
     content: bytes
     content_type: str = ""
+    related: dict[str, bytes] = field(default_factory=dict)
 
     def parse(self) -> BeautifulSoup:
         charset = re.search(r"charset=([\w-]+)", self.content_type, flags=re.I)
         return BeautifulSoup(self.content, "html.parser", from_encoding=charset[1] if charset else None)
 
 
-def fetch(url: str) -> Page:
+def fetch(url: str, *, pdf: bool = False, image: bool = False) -> Page:
+    limit = 20_000_000 if pdf else 8_000_000 if image else 2_000_000
     current = public_url(url)
     for _ in range(4):
         parsed = urlsplit(current)
@@ -85,11 +87,13 @@ def fetch(url: str) -> Page:
                 if response.status != 200:
                     raise SourceError(f"来源返回 HTTP {response.status}")
                 content_type = response.headers.get("Content-Type", "")
-                if content_type and not any(kind in content_type.lower() for kind in ("html", "xml", "text/plain")):
-                    raise SourceError("来源不是可解析的网页或订阅源")
-                content = response.read(2_000_001, decode_content=True)
-                if len(content) > 2_000_000:
-                    raise SourceError("来源页面超过 2 MB")
+                kind = content_type.partition(";")[0].strip().lower()
+                binary = (pdf and kind in {"application/pdf", "application/octet-stream"}) or (image and kind.startswith("image/"))
+                if kind and not binary and not any(part in kind for part in ("html", "xml", "text/plain")):
+                    raise SourceError("来源返回了不支持的内容格式")
+                content = response.read(limit + 1, decode_content=True)
+                if len(content) > limit:
+                    raise SourceError(f"来源超过 {limit // 1_000_000} MB")
                 return Page(current, content, content_type)
             finally:
                 pool.close()

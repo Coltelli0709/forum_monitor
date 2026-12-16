@@ -13,10 +13,11 @@ from pathlib import Path
 from typing import Optional
 
 from backend.cleaning.archive import PrunedArchive
-from backend.cleaning.pipeline import CleaningPipeline
+from backend.cleaning.pipeline import CleaningPipeline, Decision
 from backend.core.bbcode import strip_bbcode
 from backend.core.io_utils import now_iso, read_json, read_jsonl, write_json
 from backend.core.settings import SettingsStore
+from backend.crawler.timeline import CrawlTimeline
 from backend.ocr.stage import enrich_record_with_ocr
 from backend.output.exporter import CAPTURE_VERSION, export_thread
 from backend.platforms.base import PlatformSourceUnavailable
@@ -30,6 +31,7 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
 class CrawlStatus:
     running: bool = False
     started_at: Optional[float] = None
+    finished_at: Optional[float] = None
     last_cycle_at: Optional[float] = None
     cycles: int = 0
     kept_total: int = 0
@@ -54,6 +56,7 @@ class CrawlEngine:
         self._wake = threading.Event()
         self._lock = threading.RLock()
         self._status = CrawlStatus()
+        self._timeline: CrawlTimeline | None = None
         self._target: str | None = None
 
     # ---------- 生命周期 ----------
@@ -66,6 +69,7 @@ class CrawlEngine:
         with self._lock:
             data = self._status.to_dict()
             data["running"] = self.running
+            data["timeline"] = self._timeline.snapshot() if self._timeline is not None else None
             return data
 
     def start(self, platform: str | None = None) -> dict:
@@ -75,7 +79,9 @@ class CrawlEngine:
             self._stop.clear()
             self._target = platform
             platforms = self._active_platforms(self.settings_store.load())
-            self._status = CrawlStatus(running=True, started_at=time.time(), platforms=platforms)
+            started_at = time.time()
+            self._status = CrawlStatus(running=True, started_at=started_at, platforms=platforms)
+            self._timeline = CrawlTimeline(started_at)
             self._thread = threading.Thread(target=self._loop, name="crawl-engine", daemon=True)
             self._thread.start()
         return self.snapshot()
@@ -98,6 +104,16 @@ class CrawlEngine:
         with self._lock:
             self._status.current = text
 
+    def _count_result(self, *, kept: bool) -> None:
+        with self._lock:
+            if kept:
+                self._status.kept_total += 1
+            else:
+                self._status.pruned_total += 1
+            self._status.seen_total += 1
+            if self._timeline is not None:
+                self._timeline.record(time.time(), self._status.kept_total, self._status.pruned_total)
+
     def _set_platform_error(self, platform: str, message: str) -> None:
         with self._lock:
             self._status.platform_errors[platform] = message
@@ -119,6 +135,7 @@ class CrawlEngine:
         finally:
             with self._lock:
                 self._status.running = False
+                self._status.finished_at = time.time()
                 self._status.current = ""
 
     def _wait_for_login(self) -> None:
@@ -281,9 +298,13 @@ class CrawlEngine:
             # 抓取详情，留存原始数据后再判断是否需要下载图片。
             try:
                 record = adapter.fetch_thread(summary)
+                if self._stop.is_set():
+                    break
                 if not record.posts or record.summary_only:
                     raise ValueError("没有获取到帖子正文或楼层内容")
                 decision = pipeline.filter_record(record)
+                if record.prune_reason:
+                    decision = Decision(keep=False, stage="来源筛选", reason=record.prune_reason)
                 if not decision.keep:
                     self._mark_skipped(archive, platform_name, seen, tid_key, record, decision, pipeline.rules)
                     save_state()
@@ -301,9 +322,7 @@ class CrawlEngine:
                 continue
 
             seen[tid_key] = {"status": "kept", "ts": now_iso()}
-            with self._lock:
-                self._status.kept_total += 1
-                self._status.seen_total += 1
+            self._count_result(kept=True)
             save_state()
 
             if delay > 0 and self._stop.wait(delay):
@@ -345,9 +364,7 @@ class CrawlEngine:
             "rules": rules,
             "ts": now_iso(),
         }
-        with self._lock:
-            self._status.pruned_total += 1
-            self._status.seen_total += 1
+        self._count_result(kept=False)
 
     def _download_images(self, adapter, record, storage: StorageManager, settings: dict) -> None:
         ocr_cfg = settings.get("ocr") or {}

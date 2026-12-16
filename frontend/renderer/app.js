@@ -11,7 +11,7 @@ const sections = {
   funds: { title: "大型集体资金意向观察", description: "按单位体量、行业和性质，查看官网近期发布的公告与新闻。" },
   people: { title: "人员观察", description: "查找公司高职级人员及各平台公开的近期资讯。" },
   pruned: { title: "剪枝记录", description: "复核各模式中被规则筛掉的内容。" },
-  settings: { title: "设置", description: "调整配色、字号和剪枝留存方式。" },
+  settings: { title: "设置", description: "调整配色、字号、组件外观和剪枝留存方式。" },
 };
 const workspace = document.querySelector("#workspace");
 const nav = document.querySelector("#mode-nav");

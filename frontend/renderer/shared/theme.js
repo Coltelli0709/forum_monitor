@@ -3,6 +3,8 @@ export const defaultAppearance = Object.freeze({
   primary: "#21694e",
   secondary: "#132a21",
   font_size_px: 14,
+  corner_style: "rounded",
+  control_height_ratio: 1.618,
 });
 
 const palette = { background: "--bg", primary: "--primary", secondary: "--secondary" };
@@ -20,6 +22,10 @@ function normalizeAppearance(values) {
     }
   }
   if (isFontSize(values?.font_size_px)) normalized.font_size_px = values.font_size_px;
+  if (["rounded", "square"].includes(values?.corner_style)) normalized.corner_style = values.corner_style;
+  if (Number.isFinite(values?.control_height_ratio) && values.control_height_ratio >= 1 && values.control_height_ratio <= 3) {
+    normalized.control_height_ratio = Math.round(values.control_height_ratio * 1000) / 1000;
+  }
   return normalized;
 }
 
@@ -42,9 +48,11 @@ export function applyAppearance(values) {
   for (const [key, property] of Object.entries(palette)) root.style.setProperty(property, appearance[key]);
   const onBackground = foreground(appearance.background);
   root.dataset.tone = onBackground === "#ffffff" ? "dark" : "light";
+  root.dataset.corners = appearance.corner_style;
   root.style.setProperty("--page-ink", onBackground);
   root.style.setProperty("--primary-ink", foreground(appearance.primary));
   root.style.setProperty("--secondary-ink", foreground(appearance.secondary));
   root.style.setProperty("--font-size", appearance.font_size_px + "px");
+  root.style.setProperty("--control-height-ratio", appearance.control_height_ratio);
   return appearance;
 }
