@@ -18,12 +18,12 @@ PROFILE = {
     "qzone": r"/\d{5,12}(?:/main)?/?",
 }
 ENTRY = {
-    "rednote": r"/(?:explore|discovery/item)/[a-fA-F\d]{16,32}/?",
+    "rednote": r"/(?:explore|discovery/item|search_result)/[a-fA-F\d]{16,32}/?",
     "douyin": r"/(?:video|note)/\d+/?",
     "weibo": r"/(?:status/[a-zA-Z\d]+|detail/\d+|\d+/[a-zA-Z\d]{5,})/?",
     "qzone": r"/(?:\d{5,12}/(?:blog|photo|mood)/[^/]+|mqzone/(?:blog|mood|photo)(?:/[^/]+)?)/*",
 }
-BLOCKED = re.compile(r"(?:请先登录|登录后查看|登录后继续|仅好友可见|没有访问权限|空间主人设置了权限|安全验证|访问验证|访问过于频繁|captcha)", re.I)
+BLOCKED = re.compile(r"(?:当前网络存在风险|安全限制|验证码中间页|请先登录|登录后查看|登录后继续|仅好友可见|没有访问权限|空间主人设置了权限|安全验证|访问验证|访问过于频繁|captcha)", re.I)
 RESERVED_WEIBO = {"login", "signup", "about", "search", "home", "hot", "index", "explore", "discover", "logout", "help", "detail", "status", "tv"}
 
 
@@ -40,6 +40,8 @@ def social_url(value: str, platform: str, kind: str) -> str:
         raise SourceError("此链接不是微博公开主页")
     if platform == "qzone" and kind == "entry" and not re.search(r"\d", parts.path + parts.query):
         raise SourceError("QQ 空间内容链接缺少条目标识")
+    if platform == "rednote" and kind == "entry" and parts.path.startswith("/search_result/"):
+        parts = parts._replace(path=parts.path.replace("/search_result/", "/explore/", 1))
     query = parse_qs(parts.query)
     keep = ("xsec_token", "xsec_source") if platform == "rednote" else ("uin", "blogid", "tid", "albumid") if platform == "qzone" else ()
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), urlencode({key: query[key][0] for key in keep if query.get(key)}), ""))
@@ -121,15 +123,24 @@ def access_note(page) -> str:
     match = BLOCKED.search(snippet)
     if match:
         return "站点提示" + match.group()
-    if re.search(r"/(?:login|passport|verify)(?:[/\?#]|$)", page.url):
+    if re.search(r"/(?:login|passport|verify|newlogin|website-login)(?:[/\?#]|$)", page.url):
         return "站点要求登录或验证"
     return "公开页面没有可读取的对应内容"
+
+
+def _authenticated_page(url, selector, useful, cancel, cookies, activate_label, usable_partial):
+    page = render_page(url, selector, cancel, cookies=cookies, activate_label=activate_label)
+    if useful(page) or usable_partial and usable_partial(page):
+        return page
+    raise SourceError(access_note(page))
 
 
 def load_social(url, selector, useful, token=None, cookies=None, activate_label="", usable_partial=None):
     cancel = token or Cancellation()
     page = None
     partial = None
+    if cookies:
+        return _authenticated_page(url, selector, useful, cancel, cookies, activate_label, usable_partial)
     try:
         page = cancel.wrap(fetch)(url)
         if useful(page):
@@ -168,7 +179,7 @@ def indexed_links(phrase, platform, kind, token):
 
 
 def search_url(platform, phrase, kind):
-    encoded = quote(phrase)
+    encoded = quote(phrase, safe="")
     if platform == "rednote":
         return f"https://www.xiaohongshu.com/search_result?keyword={encoded}&source=web_explore_feed"
     if platform == "douyin":
@@ -183,7 +194,7 @@ def candidate_links(phrase, platform, kind, token, cookies=None):
     try:
         source = search_url(platform, phrase, kind)
         page = load_social(source, ("a[href*='/user/'], a[href*='/u/'], a[href*='/n/']" if kind == "profile"
-                                   else "a[href*='/explore/'], a[href*='/discovery/item/']"),
+                                   else "a[href*='/explore/'], a[href*='/discovery/item/'], a[href*='/search_result/']"),
                            lambda page: bool(links(page, platform, kind)), token, cookies,
                            activate_label="用户" if kind == "profile" and platform == "rednote" else "")
         found = links(page, platform, kind)
@@ -249,6 +260,8 @@ def entry_data(page, platform) -> dict:
     date = _date(str(schema.get("datePublished") or schema.get("uploadDate") or _meta(document, "article:published_time") or stamp))
     images = []
     image_tags = document.select('meta[property="og:image"]') + (article.select("img") if article else [])
+    if platform == "rednote":
+        image_tags.extend(document.select("#noteContainer .swiper-slide img, .note-slider-img, .note-image img"))
     for node in image_tags[:18]:
         raw = node.get("content") or node.get("data-src") or node.get("src") or ""
         try:
@@ -257,7 +270,9 @@ def entry_data(page, platform) -> dict:
             continue
         if image and image not in images:
             images.append(image)
-    replies = [node.get_text(" ", strip=True)[:800] for node in document.select(".comment-item .content, .comment-item .comment-content, .WB_repeat .WB_text, [data-e2e='comment-item']")[:30]]
+    reply_nodes = document.select(".comment-item .content, .comment-item .comment-content, .WB_repeat .WB_text, "
+                                  ".comments-content, [data-e2e='comment-item']")[:30]
+    replies = [node.get_text(" ", strip=True)[:800] for node in reply_nodes]
     kind = "video" if "/video/" in page.url or schema.get("@type") == "VideoObject" or document.select_one(".note-content video, #noteContainer video") else "photo" if images else ""
     return {"title": (title or content.splitlines()[0])[:250], "content": content[:12000], "author": author[:100],
             "date": date, "images": images, "replies": [reply for reply in replies if reply], "kind": kind,

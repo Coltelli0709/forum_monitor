@@ -8,10 +8,8 @@ from backend.core.jobs import JobBusy, JobSlot
 from backend.core.settings import SettingsStore
 from backend.output.account_report import save_account_report
 from backend.observations.web import SourceError
-from backend.platforms.browser_login import InteractiveCookieLogin
 from backend.platforms.registry import get_adapter
-from backend.platforms.social_topic import cookie_path, cookies_for
-from backend.observations.web import same_site
+from backend.platforms.sessions import cookie_path, cookies_for, session_for
 
 
 class ProfileRequest(BaseModel):
@@ -36,6 +34,7 @@ class LookupRequest(BaseModel):
     keyword: str = Field(default="", max_length=100)
     platforms: list[str] = Field(default_factory=list, max_length=4)
     profiles: list[ProfileTarget] = Field(default_factory=list, max_length=10)
+    auto_login: bool = False
     days: int = Field(default=30, ge=1, le=90)
 
 
@@ -44,15 +43,7 @@ def accounts_router(settings: SettingsStore) -> APIRouter:
     accounts = PublicAccounts(settings)
     job = JobSlot()
 
-    def session(platform, url, cookie, host):
-        def allowed(value):
-            return same_site("https://" + value.get("domain", "").lstrip("."), "https://" + host)
-        return InteractiveCookieLogin(platform, url, cookie_path(settings, platform),
-                                      lambda rows: any(row["name"] == cookie and row["value"] and allowed(row) for row in rows),
-                                      lambda rows: [row for row in rows if allowed(row)])
-
-    sessions = {"douyin": session("douyin", "https://www.douyin.com/", "sessionid", "douyin.com"),
-                "weibo": session("weibo", "https://weibo.com/", "SUB", "weibo.com")}
+    sessions = {key: session_for(settings, key) for key in ("douyin", "weibo")}
 
     @router.get("/session/{platform}")
     def login_status(platform: Literal["rednote", "douyin", "weibo"]):
@@ -60,8 +51,11 @@ def accounts_router(settings: SettingsStore) -> APIRouter:
             return get_adapter("xiaohongshu", settings).login_status().to_dict()
         helper = sessions[platform]
         status = helper.snapshot().to_dict()
-        if not helper.is_alive() and cookies_for(settings, platform):
-            status.update(logged_in=True, state="success", message="已保存本机会话")
+        if status["state"] in {"idle", "success"}:
+            if cookies_for(settings, platform):
+                status.update(logged_in=True, state="success", message="已保存本机会话")
+            elif status["logged_in"]:
+                status.update(logged_in=False, state="idle", message="会话已过期，请重新登录")
         return status
 
     @router.post("/session/{platform}/{action}")
@@ -76,6 +70,30 @@ def accounts_router(settings: SettingsStore) -> APIRouter:
         cookie_path(settings, platform).unlink(missing_ok=True)
         return helper.snapshot().to_dict()
 
+    def execute(request, operation, token):
+        if request.auto_login:
+            targets = request.platforms if request.kind == "search" else [row.platform for row in request.profiles]
+            for platform in dict.fromkeys(targets):
+                token.check()
+                if platform == "github":
+                    continue
+                status = login_status(platform)
+                if status["logged_in"]:
+                    continue
+                if status["state"] != "pending":
+                    status = control_session(platform, "start")
+                while status["state"] == "pending":
+                    if token.event.wait(0.35):
+                        if platform == "rednote":
+                            get_adapter("xiaohongshu", settings).cancel_login()
+                        else:
+                            sessions[platform].cancel_pending()
+                        token.check()
+                    status = login_status(platform)
+                if not status["logged_in"]:
+                    raise SourceError(PLATFORMS[platform] + "登录未完成，" + status["message"])
+        return operation(request.model_dump(), token)
+
     @router.post("/start")
     def start(request: LookupRequest):
         if request.kind == "search" and (not request.keyword.strip() or not request.platforms or set(request.platforms) - PLATFORMS.keys()):
@@ -86,7 +104,7 @@ def accounts_router(settings: SettingsStore) -> APIRouter:
             for profile in request.profiles:
                 validated_profile(profile.platform, profile.url)
             operation = {"search": accounts.search, "profiles": accounts.profiles, "relations": accounts.relations}[request.kind]
-            return job.start(lambda token: operation(request.model_dump(), token))
+            return job.start(lambda token: execute(request, operation, token))
         except SourceError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except JobBusy as exc:

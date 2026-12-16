@@ -14,6 +14,13 @@ $installed = Join-Path $build 'python-packages'
 $previousPythonPath = $env:PYTHONPATH
 $previousBuilderCache = $env:ELECTRON_BUILDER_CACHE
 $previousPath = $env:PATH
+$savedCache = @{}
+foreach ($key in "TEMP", "TMP", "PIP_CACHE_DIR", "PYINSTALLER_CONFIG_DIR", "ELECTRON_CACHE", "npm_config_cache") {
+    $savedCache[$key] = [Environment]::GetEnvironmentVariable($key)
+    $cache = Join-Path $build "cache/$key"
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    [Environment]::SetEnvironmentVariable($key, $cache)
+}
 
 try {
     if ($Stage -ne 'Package') {
@@ -58,15 +65,19 @@ try {
         $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
         Push-Location $frontend
         try {
-            node $builder --win portable --x64 "--config.electronDist=$electron" `
+            node $builder --win dir --x64 "--config.electronDist=$electron" `
                 "--config.electronVersion=$electronVersion" "--config.directories.output=$output" `
                 '--config.npmRebuild=false'
         } finally {
             Pop-Location
         }
-        Get-Item -LiteralPath (Join-Path $output 'v1.exe')
+        $release = Join-Path $output 'forum-monitor-v2.2'
+        if (Test-Path -LiteralPath $release) { throw "请指定新的输出目录，避免覆盖已有程序和数据：$release" }
+        Rename-Item -LiteralPath (Join-Path $output 'win-unpacked') -NewName 'forum-monitor-v2.2'
+        Get-Item -LiteralPath (Join-Path $release 'Monitor.exe')
     }
 } finally {
+    foreach ($key in $savedCache.Keys) { [Environment]::SetEnvironmentVariable($key, $savedCache[$key]) }
     $env:PYTHONPATH = $previousPythonPath
     $env:ELECTRON_BUILDER_CACHE = $previousBuilderCache
     $env:PATH = $previousPath

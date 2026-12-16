@@ -7,7 +7,7 @@ from typing import Dict, Type
 from backend.platforms.base import PlatformAdapter
 
 _ADAPTERS: Dict[str, Type[PlatformAdapter]] = {}
-_INSTANCES: Dict[str, PlatformAdapter] = {}
+_INSTANCES: Dict[tuple, PlatformAdapter] = {}
 _LOCK = threading.RLock()
 _BUILTINS_LOADED = False
 
@@ -45,14 +45,15 @@ def list_platforms() -> list[dict]:
 def get_adapter(name: str, settings_store) -> PlatformAdapter:
     _ensure_builtins()
     with _LOCK:
-        inst = _INSTANCES.get(name)
+        key = (settings_store, name)
+        inst = _INSTANCES.get(key)
         if inst is not None:
             return inst
         cls = _ADAPTERS.get(name)
         if cls is None:
             raise KeyError(f"未注册的平台适配器：{name}")
         inst = cls(settings_store)
-        _INSTANCES[name] = inst
+        _INSTANCES[key] = inst
         return inst
 
 

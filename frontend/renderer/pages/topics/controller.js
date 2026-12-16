@@ -1,3 +1,5 @@
+import { mountLibrary } from "./library.js";
+import { mountActivity } from "./activity.js";
 import { api } from '../../shared/api.js';
 import { createSourcePicker, platformName } from './sources.js';
 import { mountTrend } from './trend.js';
@@ -7,6 +9,7 @@ export function mountTopics() {
   const $ = (id) => document.getElementById(id);
   const updateTrend = mountTrend($("crawl-trend"));
 
+  let platformsStatus = {};
   let loginState = "idle";
   let settingsLoaded = false;
   let lastCrawl = {};
@@ -16,20 +19,18 @@ export function mountTopics() {
   let savingGuestMode = false;
   let savedStorageRoot = "";
   let storageSaving = null;
-  let threadListRequest = 0;
-  let previewRequest = 0;
+  let statusRequest = 0;
+  const library = mountLibrary();
+  const updateActivity = mountActivity($("crawl-history"), library);
 
   const source = createSourcePicker({
     nav: $("topic-platforms"), fields: $("platform-fields"), hint: $("platform-hint"),
     badge: $("source-mode"), login: $("platform-login"),
     onSelect() {
       $("source-message").textContent = "";
-      $("collection-heading").textContent = platformName(source.platform) + " · 已采集内容";
-      $("data-count").textContent = "…";
-      $("thread-list").replaceChildren();
-      clearPreview();
+      showSession();
+      library.select(source.platform);
       renderCrawl(lastCrawl);
-      loadThreads();
     },
   });
 
@@ -46,6 +47,13 @@ export function mountTopics() {
   }
 
   // ---------- 渲染：登录 ----------
+  function showSession() {
+    const guest = persistedSources[source.platform]?.guest_mode === true;
+    $("input-guest-mode").checked = guest;
+    $("guest-mode-msg").textContent = guest ? "只读访客可见内容，不使用已保存的会话" : "首次使用将自动打开登录窗口";
+    renderLogin(platformsStatus[source.platform]?.login);
+  }
+
   function renderLogin(login) {
     login = login || {};
     loginState = login.state || "idle";
@@ -57,7 +65,9 @@ export function mountTopics() {
         : loginState === "failed"
           ? "登录失败"
           : "未登录";
-    el.textContent = stateText + (login.message ? " · " + login.message : "");
+    const guest = $("input-guest-mode").checked && loginState !== "pending" && loginState !== "failed";
+    el.textContent = guest ? "访客模式 · " + (login.logged_in ? "已保存的会话不会用于本次采集" : "可直接开始采集") :
+      stateText + (login.message ? " · " + login.message : "");
     el.className =
       "status-line " + (login.logged_in ? "ok" : loginState === "pending" ? "pending" : "off");
 
@@ -65,14 +75,24 @@ export function mountTopics() {
     const startBtn = $("btn-login-start");
     startBtn.disabled = pending;
     startBtn.textContent = login.logged_in ? "重新登录" : pending ? "等待窗口登录…" : "唤起窗口登录";
+    $("btn-logout").textContent = pending ? "取消登录" : "退出登录";
     $("btn-logout").disabled = !login.logged_in && !pending;
   }
 
   // ---------- 渲染：爬取 ----------
   function updateCrawlControls() {
     $("btn-crawl-start").disabled = !!lastCrawl.running || !settingsLoaded || starting || savingSource || savingGuestMode || !!storageSaving;
+    $("btn-crawl-once").disabled = $("btn-crawl-start").disabled;
     $("btn-save-source").disabled = !settingsLoaded || savingSource || starting;
-    $("input-guest-mode").disabled = !settingsLoaded || savingGuestMode;
+    const locked = lastCrawl.running && lastCrawl.platforms?.includes(source.platform);
+    $("input-guest-mode").disabled = !settingsLoaded || savingGuestMode || starting || locked;
+    $("btn-save-source").disabled ||= !!locked;
+    $("btn-save-settings").disabled = !settingsLoaded || starting || !!lastCrawl.running;
+    for (const el of $("platform-fields").querySelectorAll("input, select")) el.disabled = !settingsLoaded || !!locked;
+    if (locked) {
+      $("btn-login-start").disabled = true;
+      $("btn-logout").disabled = true;
+    }
   }
 
   function updateStorageControls() {
@@ -97,20 +117,38 @@ export function mountTopics() {
     notice.textContent = otherRunning ? platforms.map(platformName).join("、") + " 的采集正在运行" : "";
     updateCrawlControls();
     $("btn-crawl-start").textContent = running ? "任务进行中…" : "开始爬取";
-    $("btn-crawl-stop").disabled = !running;
+    $("btn-crawl-once").hidden = !!running;
+    $("btn-scan-now").hidden = !running || !crawl.next_cycle_at || crawl.stopping;
+    $("btn-crawl-stop").disabled = !crawl.running || crawl.stopping;
+    $("btn-crawl-stop").textContent = crawl.stopping ? "停止中…" : otherRunning ? "停止 " + platforms.map(platformName).join("、") : "停止";
     const current = selected ? crawl : {};
     updateTrend(current);
-    if (current.kept_total > 0 && (current.kept_total !== previous.kept_total || current.started_at !== previous.started_at)) {
-      loadThreads();
+    updateActivity(current.recent);
+    if ((current.kept_total || current.updated_total) && (current.kept_total !== previous.kept_total ||
+        current.updated_total !== previous.updated_total || current.started_at !== previous.started_at)) {
+      library.changed();
     }
 
+    const progress = $("crawl-progress");
+    const next = current.next_cycle_at ? new Date(current.next_cycle_at * 1000).toLocaleTimeString() : "";
+    progress.textContent = current.stopping ? "正在结束当前操作…" : current.current ||
+      (next && current.retry ? "网络中断 · 第 " + current.retry + " / 3 次重试将在 " + next + " 开始" :
+        next ? (current.matched === 0 ? "本轮没有匹配的主题" : "本轮完成") + " · 下次搜索 " + next :
+        running ? "正在准备采集…" : current.started_at ?
+          current.once && !current.last_error && current.completed ? "本轮采集完成" : "任务已结束" : "选择来源后点击开始爬取");
     const items = [
       ["状态", running ? "运行中" : "已停止"],
       ["轮次", current.cycles || 0],
       ["已采集", current.kept_total || 0],
       ["已剪枝", current.pruned_total || 0],
+      ["本轮发现", current.discovered || 0],
+      ["标题匹配", current.matched || 0],
+      ["已去重", current.duplicates || 0],
+      ["处理失败", current.failed || 0],
+      ["追更次数", current.updated_total || 0],
+      ["补入回复", current.added_replies || 0],
+      ["本轮待处理", running && !next ? current.remaining || 0 : "—"],
       ["最近一轮", fmtUnix(current.last_cycle_at)],
-      ["当前", current.current || "—"],
     ];
     const box = $("crawl-stats");
     box.innerHTML = "";
@@ -152,19 +190,15 @@ export function mountTopics() {
       persistedSources = s;
       $("input-keywords").value = ((s.filters && s.filters.skip_keywords) || []).join("\n");
       $("input-keyword-threshold").value = s.filters?.min_keyword_hits ?? 3;
-      $("input-guest-mode").checked = s.nga?.guest_mode === true;
+      $("input-pages").value = s.crawl?.pages_per_scan ?? 1;
+      $("input-images").value = s.ocr?.max_images_per_thread ?? 100;
+      showSession();
       $("resolved-storage").textContent = "当前生效路径：" + (res.resolved_storage_root || "—");
       settingsLoaded = true;
       updateStorageControls();
     } catch (err) {
       $("settings-msg").textContent = "读取设置失败：" + err.message;
     }
-  }
-
-  function clearPreview() {
-    previewRequest += 1;
-    $("thread-preview").classList.add("hidden");
-    $("thread-preview").textContent = "";
   }
 
   async function saveCurrentSource(platform = source.platform) {
@@ -180,14 +214,17 @@ export function mountTopics() {
   async function saveGuestMode() {
     const checkbox = $("input-guest-mode");
     const guestMode = checkbox.checked;
+    const platform = source.platform;
     const status = $("guest-mode-msg");
     savingGuestMode = true;
     status.textContent = "保存中…";
     updateCrawlControls();
     try {
-      await api("/api/settings", { method: "PUT", body: JSON.stringify({ nga: { guest_mode: guestMode } }) });
-      status.textContent = guestMode ? "只采集访客可读取正文的帖子" : "已切换为账号采集";
+      const result = await api("/api/settings", { method: "PUT", body: { [platform]: { guest_mode: guestMode } } });
+      persistedSources[platform] = result.settings[platform];
+      if (platform === source.platform) showSession();
     } catch (err) {
+      if (platform !== source.platform) return;
       checkbox.checked = !guestMode;
       status.textContent = "保存失败：" + err.message;
     } finally {
@@ -217,8 +254,8 @@ export function mountTopics() {
         input.value = savedStorageRoot;
         $("resolved-storage").textContent = "当前生效路径：" + res.resolved_storage_root;
         status.textContent = "路径已保存";
-        clearPreview();
-        loadThreads();
+        library.select(source.platform);
+        window.dispatchEvent(new Event("monitor-storage-changed"));
         return true;
       })
       .catch((err) => {
@@ -233,8 +270,10 @@ export function mountTopics() {
     return storageSaving;
   }
 
-  async function saveSettings() {
-    const platform = source.platform;
+  async function saveSettings(platform = source.platform, forStart = false) {
+    for (const input of $("card-settings").querySelectorAll("input[type=number]")) {
+      if (!input.value || !input.reportValidity()) throw new Error("请检查通用采集设置的数值");
+    }
     const values = source.read(platform);
     if (!values) return;
     const keywords = $("input-keywords")
@@ -246,7 +285,9 @@ export function mountTopics() {
       crawl: {
         interval_seconds: Number($("input-interval").value),
         max_threads_per_cycle: Number($("input-batch").value),
+        pages_per_scan: Number($("input-pages").value),
       },
+      ocr: { max_images_per_thread: Number($("input-images").value) },
       filters: { enabled: true, skip_keywords: keywords, min_keyword_hits: Number($("input-keyword-threshold").value) },
     };
     $("btn-save-settings").disabled = true;
@@ -259,81 +300,23 @@ export function mountTopics() {
         return;
       }
       $("settings-msg").textContent = "已保存 " + new Date().toLocaleTimeString();
+      return true;
     } catch (err) {
       $("settings-msg").textContent = "保存失败：" + err.message;
+      if (forStart) throw err;
     } finally {
       $("btn-save-settings").disabled = false;
     }
   }
 
-  // ---------- 渲染：数据 ----------
-  async function loadThreads() {
-    const request = ++threadListRequest;
-    try {
-      const res = await api("/api/data/threads?platform=" + source.platform + "&limit=50");
-      if (request !== threadListRequest) return;
-      const rows = res.threads || [];
-      $("data-count").textContent = (res.total || 0) + " 条";
-      const box = $("thread-list");
-      box.innerHTML = "";
-      if (!rows.length) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.textContent = "暂无已采集帖子";
-        box.appendChild(empty);
-        return;
-      }
-      for (const row of rows) {
-        const item = document.createElement("div");
-        item.className = "thread-item";
-
-        const title = document.createElement("div");
-        title.className = "thread-title";
-        title.textContent = row.subject || "tid " + row.tid;
-
-        const meta = document.createElement("div");
-        meta.className = "thread-meta";
-        const origin = row.source_kind === "example" ? "本地示例" : row.author || "未知作者";
-        meta.textContent = origin + " · " + (row.kept_at || "");
-
-        item.appendChild(title);
-        item.appendChild(meta);
-        item.addEventListener("click", () => previewThread(row.tid));
-        box.appendChild(item);
-      }
-    } catch (err) {
-      if (request !== threadListRequest) return;
-      const box = $("thread-list");
-      box.innerHTML = "";
-      const empty = document.createElement("div");
-      empty.className = "empty";
-      empty.textContent = "读取失败：" + err.message;
-      box.appendChild(empty);
-    }
-  }
-
-  async function previewThread(tid) {
-    const request = ++previewRequest;
-    const pre = $("thread-preview");
-    try {
-      const res = await api("/api/data/threads/" + tid + "?platform=" + source.platform);
-      if (request !== previewRequest) return;
-      pre.textContent = res.markdown || "";
-      pre.classList.remove("hidden");
-      pre.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    } catch (err) {
-      if (request !== previewRequest) return;
-      pre.textContent = "读取失败：" + err.message;
-      pre.classList.remove("hidden");
-    }
-  }
-
   // ---------- 轮询 ----------
   async function refreshStatus() {
+    const ticket = ++statusRequest;
     try {
       const st = await api("/api/status");
+      if (ticket !== statusRequest) return;
       setPill($("backend-pill"), "后端已连接", "pill-ok");
-      const platforms = st.platforms || {};
+      const platforms = platformsStatus = st.platforms || {};
       if (platforms[source.platform]) renderLogin(platforms[source.platform].login || {});
       renderCrawl(st.crawl || {});
       if (!settingsLoaded) await loadSettings();
@@ -364,13 +347,17 @@ export function mountTopics() {
       }
     });
 
-    $("btn-crawl-start").addEventListener("click", async () => {
+    $("btn-crawl-start").addEventListener("click", () => start(false));
+    $("btn-crawl-once").addEventListener("click", () => start(true));
+    async function start(once) {
       const platform = source.platform;
       starting = true;
       updateCrawlControls();
       try {
-        if (!await saveCurrentSource(platform)) return;
-        const res = await api("/api/crawl/start?platform=" + platform, { method: "POST" });
+        $("source-message").textContent = "";
+        if (!await saveSettings(platform, true)) return;
+        const res = await api("/api/crawl/start?platform=" + platform + "&once=" + once, { method: "POST" });
+        statusRequest++;
         renderCrawl(res.crawl || {});
       } catch (err) {
         if (platform === source.platform) {
@@ -380,19 +367,34 @@ export function mountTopics() {
         starting = false;
         updateCrawlControls();
       }
-    });
+    }
 
-    $("btn-crawl-stop").addEventListener("click", async () => {
-      try {
-        const res = await api("/api/crawl/stop", { method: "POST" });
-        renderCrawl(res.crawl || {});
-      } catch (err) {
-        $("crawl-error").textContent = "停止失败：" + err.message;
-        $("crawl-error").classList.remove("hidden");
-      }
-    });
+    for (const [id, action] of [["btn-crawl-stop", "stop"], ["btn-scan-now", "scan-now"]]) {
+      $(id).addEventListener("click", async () => {
+        $(id).disabled = true;
+        try {
+          const res = await api("/api/crawl/" + action, { method: "POST" });
+          statusRequest++;
+          renderCrawl(res.crawl || {});
+        } catch (err) {
+          $("crawl-error").textContent = err.message;
+          $("crawl-error").classList.remove("hidden");
+        } finally {
+          if (action === "scan-now") $(id).disabled = false;
+        }
+      });
+    }
 
-    $("btn-save-settings").addEventListener("click", saveSettings);
+    $("btn-save-settings").addEventListener("click", () => saveSettings().catch(err => {
+      $("settings-msg").textContent = err.message;
+    }));
+    if (window.desktop?.openStorage) {
+      $("open-storage").hidden = false;
+      $("open-storage").onclick = async () => {
+        const error = await window.desktop.openStorage();
+        if (error) $("data-count").textContent = error;
+      };
+    }
     $("btn-save-source").addEventListener("click", async () => {
       const platform = source.platform;
       savingSource = true;
@@ -412,7 +414,6 @@ export function mountTopics() {
       if (event.key === "Enter") saveStoragePath();
     });
     $("input-guest-mode").addEventListener("change", saveGuestMode);
-    $("btn-refresh-data").addEventListener("click", loadThreads);
 
     const pickBtn = $("btn-pick-dir");
     if (window.desktop && typeof window.desktop.pickDirectory === "function") {
@@ -428,9 +429,7 @@ export function mountTopics() {
   }
 
   bindEvents();
-  $("collection-heading").textContent = platformName(source.platform) + " · 已采集内容";
+  library.select(source.platform);
   refreshStatus();
-  loadThreads();
-  setInterval(refreshStatus, 3000);
-  setInterval(loadThreads, 10000);
+  setInterval(refreshStatus, 1000);
 }

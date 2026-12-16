@@ -2,7 +2,9 @@ import { api } from "../../shared/api.js";
 import { element } from "../../shared/dom.js";
 import { collectionJob } from "../../shared/job.js";
 import { publicLink } from "../../shared/public-link.js";
-import { renderObservation, renderResult } from "./view.js";
+import { renderObservation } from "./view.js";
+import { mountFilings } from "./filings.js";
+import { observationHistory } from "./history.js";
 
 const endpoint = "/api/observations/";
 const defaultSources = new Set(["official", "news", "weibo"]);
@@ -34,6 +36,7 @@ function mountPage(root, mode, refreshCatalog) {
   const stop = form.querySelector("[data-stop]");
   const status = form.querySelector("[data-run-status]");
   const selected = new Set();
+  const filings = funds ? mountFilings(form,updateAction) : null;
   let organizations = [];
   let loading = true;
   let running = false;
@@ -42,7 +45,7 @@ function mountPage(root, mode, refreshCatalog) {
     stop.disabled = state !== "running";
     updateAction();
     form.setAttribute("aria-busy", String(running));
-    if (state === "running") setMessage(status, funds ? "正在读取官网栏目和详情…" : "正在找候选人员并读取公开索引…");
+    if (state === "running") setMessage(status, funds ? "正在读取所选栏目、公告和详情…" : "正在找候选人员并读取公开索引…");
     if (state === "stopping") setMessage(status, "正在停止，等待当前请求结束…");
     if (state === "stopped") setMessage(status, "已停止采集");
   });
@@ -79,7 +82,9 @@ function mountPage(root, mode, refreshCatalog) {
       form.querySelector("[data-catalog-count]").textContent = `已选 ${checked} / ${visible.length} 家`;
       form.querySelector("[data-select-visible]").disabled = loading || !visible.length;
       form.querySelector("[data-clear]").disabled = !selected.size;
-      submit.disabled = running || loading || checked === 0 || checked > 12;
+      const hasFilings = filings.codes().length > 0;
+      submit.disabled = running || loading || (!hasFilings && checked === 0) || checked > 12;
+      submit.textContent = !hasFilings ? "采集官网内容" : checked ? "采集官网与公告" : "采集公告";
     } else {
       submit.disabled = running || loading || !form.querySelector('[name="platform"]:checked');
     }
@@ -162,18 +167,18 @@ function mountPage(root, mode, refreshCatalog) {
     const end = fields.get("end");
     if (start > end) return setMessage(status, "起始日期不能晚于结束日期", true);
     const body = funds
-      ? { start, end, organizations: visibleUnits().filter((unit) => selected.has(unit.id)).map((unit) => unit.id), signals_only: fields.has("signals_only") }
+      ? { start, end, ...filings.query(), organizations: visibleUnits().filter((unit) => selected.has(unit.id)).map((unit) => unit.id), signals_only: fields.has("signals_only") }
       : { start, end, industry: fields.get("industry"), company: fields.get("company").trim(), name: fields.get("name").trim(),
           leader_url: fields.get("leader_url").trim(), platforms: fields.getAll("platform"), prune_namesakes: fields.has("prune_namesakes") };
     if (!funds && !body.industry && !body.company && !body.name) return setMessage(status, "请选择行业，或填写公司名称、人员姓名关键词。", true);
     running = true;
     updateAction();
     form.setAttribute("aria-busy", "true");
-    setMessage(status, funds ? "正在读取官网栏目和详情…" : "正在找候选人员并读取公开索引…");
+    setMessage(status, funds ? "正在读取所选栏目、公告和详情…" : "正在找候选人员并读取公开索引…");
     try {
       const result = await job.run(body);
       if (result) {
-        renderResult(root, result);
+        history.completed(result);
         setMessage(status, `本次完成，采集 ${result.items.length} 条，剪枝 ${result.pruned_count} 条。`);
       }
     } catch (error) {
@@ -204,10 +209,36 @@ function mountPage(root, mode, refreshCatalog) {
   });
 
   chooseRange(30);
-  api(endpoint + mode + "/latest").then(({ result }) => {
-    if (!running) renderResult(root, result);
-  }).catch((error) => setMessage(status, "读取上次结果失败，" + error.message, true));
-  job.resume().then((result) => renderResult(root, result)).catch((error) => setMessage(status, error.message, true));
+  const history = observationHistory(root, endpoint + mode, (query) => {
+    if (loading || running) {
+      setMessage(status, "请在当前任务结束后复用条件。");
+      return;
+    }
+    for (const key of ["start", "end", "industry", "company", "name", "leader_url"]) {
+      const control = form.elements.namedItem(key);
+      if (control) control.value = query[key] ?? "";
+    }
+    for (const button of form.querySelectorAll("[data-range]")) button.setAttribute("aria-pressed", "false");
+    let missing = false;
+    if (funds) {
+      for (const filter of form.querySelectorAll("[data-filter]")) filter.value = "";
+      selected.clear();
+      for (const id of query.organizations) {
+        if (organizations.some((unit) => unit.id === id)) selected.add(id);
+        else missing = true;
+      }
+      form.elements.signals_only.checked = query.signals_only;
+      filings.restore(query);
+      drawDirectory();
+    } else {
+      for (const field of form.querySelectorAll("[name=platform]")) field.checked = query.platforms.includes(field.value);
+      form.elements.prune_namesakes.checked = query.prune_namesakes;
+      updateAction();
+    }
+    setMessage(status, missing ? "部分单位已移出目录，请检查勾选项。" : "已填入历史条件，可调整日期后再次采集。", missing);
+    form.scrollIntoView({ block: "start" });
+  });
+  job.resume().then(history.completed).catch((error) => setMessage(status, error.message, true));
   return { catalog, handleError: (error) => setMessage(status, "读取目录失败，" + error.message, true) };
 }
 

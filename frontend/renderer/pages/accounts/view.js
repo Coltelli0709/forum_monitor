@@ -136,6 +136,7 @@ export function renderAccounts(root, state, mode, report, task) {
           <button class="btn ghost" type="button" data-action="session" data-platform="${id}" data-command="start" ${session.state === "pending" ? "disabled" : ""}>打开登录窗口</button>
           <button class="btn ghost" type="button" data-action="session" data-platform="${id}" data-command="logout" ${session.logged_in || session.state === "pending" ? "" : "disabled"}>清除会话</button></div>`;
       }).join("")}</div></details>
+    <label class="row gap"><input type="checkbox" name="auto-login" ${state.autoLogin ? "checked" : ""} ${busy ? "disabled" : ""} />搜索或核验前依次打开未登录的平台，登录后自动继续（GitHub 直接检索）</label>
     ${stepBar(state)}
     ${state.message ? `<p class="account-message ${state.error ? "is-error" : ""}" role="status">${escape(state.message)}</p>` : ""}
     ${state.step === 1 ? `<div class="account-layout"><section class="card account-input-card">${accountInputs(state, mode, busy)}</section>${candidateList(state, mode, busy)}</div>` : ""}

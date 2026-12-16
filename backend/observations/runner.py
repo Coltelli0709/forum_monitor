@@ -7,6 +7,7 @@ from backend.cleaning.archive import PrunedArchive
 from backend.cleaning.pipeline import CleaningPipeline
 from backend.core.io_utils import now_iso
 from backend.core.jobs import Cancellation
+from backend.observations.filings import scan_filings
 from backend.observations.official import scan_official, signal_tags
 from backend.observations.people import Person, SOURCES, context_reason, official_roster, people_from_news, search_index, unique_people
 from backend.observations.web import SourceError, fetch, public_url
@@ -28,7 +29,7 @@ class Observations:
     def latest(self, mode: str):
         return latest_observation(self.settings.storage_root_path() / "observations" / mode)
 
-    def run(self, mode: str, query: dict, cancel=None) -> dict:
+    def run(self, mode: str, query: dict, cancel=None, *, expected_root=None) -> dict:
         token = cancel or Cancellation()
         lock = self.locks[mode]
         if not lock.acquire(blocking=False):
@@ -36,6 +37,9 @@ class Observations:
         try:
             settings = self.settings.load()
             root = self.settings.storage_root_path(settings)
+            if expected_root is not None and expected_root != root:
+                raise ValueError("采集目录已变更")
+            token.check()
             run_id = uuid4().hex[:12]
             archive = PrunedArchive(root, settings)
             pipeline = CleaningPipeline(settings)
@@ -80,15 +84,22 @@ class Observations:
     def _funds(self, query, token):
         organizations = {row.id: row for row in self.catalog.entries()}
         selected = [organizations.get(identifier) for identifier in dict.fromkeys(query["organizations"])]
-        if not selected or any(row is None for row in selected):
+        if (not selected and not query.get("filings")) or any(row is None for row in selected):
             raise ValueError("请从目录勾选需要采集的单位")
 
         def scan(org):
+            symbol = org if isinstance(org, str) else ""
+            label = "上市公告 · " + symbol if symbol else org.name
             try:
-                articles, note = self._scan(org.news_url, query, token)
-                status = {"name": org.name, "count": len(articles), "status": "ok" if articles else "empty", "message": note}
+                partial = False
+                if symbol:
+                    articles, note, partial = scan_filings(symbol, query, self.retrieve, self._pdf(token), token)
+                else:
+                    articles, note = self._scan(org.news_url, query, token)
+                state = "partial" if partial else ("ok" if articles else "empty")
+                status = {"name": label, "count": len(articles), "status": state, "message": note}
             except SourceError as exc:
-                return {"name": org.name, "status": "error", "message": str(exc)}, []
+                return {"name": label, "status": "error", "message": str(exc)}, []
             found = []
             seen = set()
             for article in articles:
@@ -97,10 +108,16 @@ class Observations:
                 seen.add(article.url)
                 tags = signal_tags(article)
                 rule = ("未命中投资、采购、合作等意向关键词", "资金意向") if query["signals_only"] and not tags else None
-                found.append((article, {"source": org.name, "tags": tags}, rule))
+                attributes = {"source": label, "tags": tags}
+                if symbol:
+                    attributes["symbol"] = symbol
+                found.append((article, attributes, rule))
             return status, found
 
         scans = list(token.map(scan, selected, 3))
+        for symbol in query.get("filings", []):
+            token.check()
+            scans.append(scan(symbol))
         return [status for status, _ in scans], [row for _, rows in scans for row in rows], []
 
     def _people(self, query, token):

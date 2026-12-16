@@ -31,7 +31,7 @@ def cookies_look_logged_in(cookies: Any) -> bool:
         ]
     uid = next((v for k, v in pairs if k == NGA_UID_COOKIE), "")
     has_cid = any(k == NGA_CID_COOKIE and v.strip() for k, v in pairs)
-    return bool(uid.strip()) and uid.strip() != "0" and has_cid
+    return uid.isdecimal() and int(uid) > 0 and has_cid
 
 
 def _dump_nga_cookies(cookies: list[dict]) -> dict:
@@ -44,6 +44,10 @@ def _dump_nga_cookies(cookies: list[dict]) -> dict:
         value = cookie.get("value")
         if name in NGA_EXTRA_COOKIES and value not in (None, ""):
             result[name] = str(value)
+    expiries = [row["expires"] for row in cookies if row.get("name") in {NGA_UID_COOKIE, NGA_CID_COOKIE}
+                and row.get("expires", -1) > 0]
+    if expiries:
+        result["_expires"] = str(min(expiries))
     return result
 
 
@@ -71,7 +75,14 @@ class NgaLoginManager:
 
     def saved_cookies(self) -> dict:
         data = read_json(self.cookies_path, default={})
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        try:
+            if "_expires" in data and float(data["_expires"]) <= time.time():
+                return {}
+        except (TypeError, ValueError):
+            return {}
+        return {name: value for name, value in data.items() if name in NGA_EXTRA_COOKIES}
 
     def login_status(self) -> LoginStatus:
         snapshot = self._job.snapshot()
@@ -84,19 +95,22 @@ class NgaLoginManager:
                 platform="nga",
                 logged_in=True,
                 state="success",
-                message="已登录",
+                message="已保存本机会话，采集时核验",
                 updated_at=snapshot.updated_at,
             )
         return LoginStatus(
             platform="nga",
             logged_in=False,
             state="idle",
-            message="尚未登录，请点击「唤起窗口登录」",
+            message="点击开始爬取将自动打开登录面板",
             updated_at=snapshot.updated_at,
         )
 
     def start_login(self) -> LoginStatus:
         return self._job.start()
+
+    def cancel_login(self):
+        self._job.cancel_pending()
 
     def logout(self) -> LoginStatus:
         self._job.cancel()

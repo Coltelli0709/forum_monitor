@@ -164,7 +164,7 @@ def read_article(page: Page, candidate: Article) -> Article:
 
 
 def signal_tags(article: Article) -> list[str]:
-    text = f"{article.title}\n{article.content}"
+    text = re.sub(r"投资者", "持有人", f"{article.title}\n{article.content}")
     return [label for label, words in SIGNALS.items() if any(word in text for word in words)]
 
 

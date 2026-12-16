@@ -8,6 +8,7 @@ NGA 接口结构可能调整，这里的解析尽量宽松：
 from __future__ import annotations
 
 import html
+from datetime import datetime
 import re
 from typing import Any, Iterable
 from urllib.parse import parse_qs, urlsplit
@@ -176,7 +177,7 @@ def parse_thread_list_html(html_text: str) -> list[dict]:
     soup = BeautifulSoup(html_text or "", "html.parser")
     results: list[dict] = []
     seen: set[int] = set()
-    for anchor in soup.select('a[href*="read.php?"]'):
+    for anchor in soup.select("a.topic[href]") or soup.select('a[href*="read.php?"]'):
         try:
             link = urlsplit(anchor["href"])
         except ValueError:
@@ -192,6 +193,8 @@ def parse_thread_list_html(html_text: str) -> list[dict]:
         if subject in ("回复", "查看", "详情", "下一页", "上一页"):
             continue
         seen.add(tid)
+        row = anchor.find_parent("tr")
+        replies = row.select_one(".replies") if row else None
         results.append(
             {
                 "tid": tid,
@@ -199,7 +202,7 @@ def parse_thread_list_html(html_text: str) -> list[dict]:
                 "author": "",
                 "authorid": "",
                 "postdate": 0,
-                "replies": 0,
+                "replies": _as_int(replies.get_text(strip=True).replace(",", "")) if replies else 0,
             }
         )
     return results
@@ -290,24 +293,30 @@ def parse_thread_html(html_text: str, tid: int) -> tuple[dict, list[dict]]:
             break
 
     posts: list[dict] = []
-    nodes = soup.select(".postcontent, .post_content, [id^='postcontent']")
+    nodes = soup.find_all(id=re.compile(r"^postcontent\d+$")) or soup.select(".postcontent, .post_content")
     for node in nodes:
-        content = node.decode_contents()
-        author = ""
-        author_node = node.find_previous(class_=re.compile(r"author|username|nickname", re.I))
-        if author_node is not None:
-            author = author_node.get_text(" ", strip=True)
-        pid_match = re.search(r"(?:postcontent|pid)(\d+)", node.get("id", "") or "")
-        posts.append(
-            {
-                "pid": int(pid_match.group(1)) if pid_match else 0,
-                "lou": _as_int(node.get("data-lou"), -1),
-                "author": author,
-                "authorid": "",
-                "postdate": 0,
-                "content": content,
-            }
-        )
+        index = node.get("id", "").removeprefix("postcontent")
+        row = node.find_parent(class_="postrow")
+        author_node = soup.find(id="postauthor" + index)
+        if not author_node and row:
+            author_node = row.select_one(".author")
+        anchor = row.select_one('a[name^="l"][href*="#pid"]') if row else None
+        pid_match = re.search(r"#pid(\d+)", anchor["href"]) if anchor else None
+        stamp = soup.find(id="postdate" + index)
+        try:
+            timestamp = int(datetime.fromisoformat(stamp.get_text(strip=True)).timestamp()) if stamp else 0
+        except ValueError:
+            timestamp = 0
+        for child in node.select("script, style, img[src='about:blank']"):
+            child.decompose()
+        posts.append({
+            "pid": int(pid_match[1]) if pid_match else 0,
+            "lou": _as_int(anchor["name"][1:] if anchor else node.get("data-lou"), -1),
+            "author": author_node.get_text(strip=True) if author_node else "",
+            "authorid": "",
+            "postdate": timestamp,
+            "content": node.decode_contents(),
+        })
     last_page = 0
     for link in soup.select('a[href*="read.php"][href*="page="]'):
         query = parse_qs(urlsplit(link.get("href", "")).query)

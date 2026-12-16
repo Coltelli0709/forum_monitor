@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -18,6 +19,10 @@ from backend.core.models import ThreadRecord, ThreadSummary
 
 class PlatformSourceUnavailable(RuntimeError):
     """当前来源需要调整后才能继续采集。"""
+
+
+class PlatformTemporaryError(PlatformSourceUnavailable):
+    """Transient network failure. Permission and verification challenges never use this path."""
 
 
 class PlatformLoginRequired(PlatformSourceUnavailable):
@@ -59,6 +64,13 @@ class PlatformAdapter(ABC):
     @abstractmethod
     def logout(self) -> LoginStatus:
         """清除本地登录态。"""
+
+    def cancel_login(self):
+        """Only cancel a pending interactive window, never discard a saved session."""
+
+    @contextmanager
+    def scan(self, settings, token, progress):
+        yield
 
     # ---------- 爬取 ----------
     @abstractmethod

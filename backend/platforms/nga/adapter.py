@@ -1,9 +1,11 @@
 """NGA 平台适配器：把登录脚本（login.py）与爬取脚本（crawler.py）组合成统一接口。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from backend.platforms.base import LoginStatus, PlatformAdapter, PlatformLoginRequired
+from backend.platforms.forum_browser import ForumBrowser
 from backend.platforms.nga.crawler import NgaClient
 from backend.platforms.nga.login import NgaLoginManager, cookies_look_logged_in
 from backend.platforms.nga.parser import NgaError
@@ -18,6 +20,7 @@ class NgaAdapter(PlatformAdapter):
     def __init__(self, settings_store):
         super().__init__(settings_store)
         self._login = NgaLoginManager(settings_store)
+        self._active = None
         self._client: NgaClient | None = None
         self._client_options: dict | None = None
 
@@ -31,12 +34,36 @@ class NgaAdapter(PlatformAdapter):
     def start_login(self) -> LoginStatus:
         return self._login.start_login()
 
+    def cancel_login(self):
+        self._login.cancel_login()
+
+    @contextmanager
+    def scan(self, settings, token, progress):
+        client = self._get_client(settings)
+        if client.base_url != "https://bbs.nga.cn":
+            raise ValueError("仅支持官方 NGA 论坛地址")
+        cookies = [] if client.guest else [
+            {"name": key, "value": value, "url": client.base_url + "/"}
+            for key, value in self._login.saved_cookies().items()
+        ]
+        browser = ForumBrowser(client.base_url, cookies, token, client.request_delay, progress)
+        self._active = client
+        client.browser = browser
+        try:
+            yield
+        finally:
+            self._active = None
+            client.browser = None
+            browser.close()
+
     def logout(self) -> LoginStatus:
         self._client = None
         return self._login.logout()
 
     # ---------- 客户端 ----------
     def _get_client(self, settings: dict) -> NgaClient:
+        if self._active:
+            return self._active
         guest = not self.requires_login(settings)
         cookies = {} if guest else self._login.saved_cookies()
         if not guest and not cookies_look_logged_in(cookies):
@@ -65,7 +92,7 @@ class NgaAdapter(PlatformAdapter):
         client = self._get_client(settings)
         try:
             return client.list_threads(
-                fid=int(nga_cfg.get("fid", -7)),
+                fid=int(nga_cfg.get("fid", 7)),
                 pages=int(crawl_cfg.get("pages_per_scan", 1) or 1),
                 limit=int(limit or 30),
             )

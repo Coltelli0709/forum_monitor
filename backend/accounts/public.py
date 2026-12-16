@@ -11,7 +11,7 @@ from backend.cleaning.archive import PrunedArchive
 from backend.core.io_utils import write_text
 from backend.observations.web import SourceError
 from backend.platforms.social import LABELS, candidate_links, entry_data, links, load_social, profile_data, social_url
-from backend.platforms.social_topic import cookies_for
+from backend.platforms.sessions import cookies_for
 
 PLATFORMS = {"github": "GitHub", **{key: LABELS[key] for key in ("rednote", "douyin", "weibo")}}
 

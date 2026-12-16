@@ -7,5 +7,3 @@ class QzoneAdapter(SocialTopicAdapter):
     name = "qzone"
     display_name = "QQ 空间"
     browser_platform = "qzone"
-    login_url = "https://qzone.qq.com/"
-    login_cookie = "p_skey"

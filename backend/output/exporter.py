@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from hashlib import sha256
+from uuid import uuid4
 from pathlib import Path
 
 from backend.core.bbcode import strip_bbcode
+from backend.storage.library import ThreadLibrary
 from backend.core.io_utils import append_jsonl, now_iso, slugify, write_text
 
 DEFAULT_OCR_HEADING = "图片提取文字："
@@ -68,11 +71,26 @@ def render_markdown(record, settings: dict | None = None) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def export_thread(record, storage, settings: dict | None = None) -> Path:
+def _destination(record, storage, date_str, previous):
+    """Reuse only an unchanged, app-generated Markdown file in this collection."""
+    if previous and previous.get("sha256"):
+        path = ThreadLibrary(storage, record.platform).path_for(previous)
+        if path and sha256(path.read_bytes()).hexdigest() == previous["sha256"]:
+            return path
+    slug = slugify(record.subject, max_len=40)
+    path = storage.output_dir(record.platform, date_str) / f"{record.tid}_{slug}.md"
+    if path.exists():
+        # An old export without a fingerprint, or a manually edited note.
+        return path.with_name(f"{path.stem}_{uuid4().hex[:8]}.md")
+    return path
+
+
+def export_thread(record, storage, settings: dict | None = None, *, previous=None,
+                  source_replies=0, added_replies=0) -> Path:
     settings = settings or {}
     date_str = datetime.now().strftime("%Y-%m-%d")
-    slug = slugify(record.subject or "", max_len=40)
-    dest = storage.output_dir(record.platform, date_str) / f"{record.tid}_{slug}.md"
+    dest = _destination(record, storage, date_str, previous)
+    previous = previous or {}
     markdown = render_markdown(record, settings)
     write_text(dest, markdown)
 
@@ -91,7 +109,13 @@ def export_thread(record, storage, settings: dict | None = None) -> Path:
         "summary_only": record.summary_only,
         "source_kind": record.source_kind,
         "capture_version": CAPTURE_VERSION,
+        "sha256": sha256(markdown.encode("utf-8")).hexdigest(),
+        "source_replies": source_replies,
+        "added_replies": added_replies,
+        "updates": int(previous.get("updates") or 0) + int(added_replies > 0),
+        "first_kept_at": previous.get("first_kept_at") or previous.get("kept_at") or now_iso(),
         "images_ocr": images_ocr,
+        "ocr_heading": str((settings.get("output") or {}).get("ocr_heading") or DEFAULT_OCR_HEADING),
         "date": date_str,
     }
     append_jsonl(storage.output_index_path(record.platform), index_entry)

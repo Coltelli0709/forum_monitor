@@ -20,7 +20,11 @@ def thread_links(page: BeautifulSoup, forum: str) -> list[ThreadSummary]:
         title = link.get("title") or link.get_text(" ", strip=True)
         if target.hostname == "tieba.baidu.com" and match and title:
             tid = int(match[1])
-            results.setdefault(tid, ThreadSummary("tieba", forum, tid, title, url=f"{BASE_URL}/p/{tid}"))
+            row = link.find_parent(class_="j_thread_list") or link.find_parent("li")
+            count = row.select_one(".threadlist_rep_num, .threadlist-rep-num") if row else None
+            text = count.get_text(strip=True).replace(",", "") if count else ""
+            replies = int(text) if text.isdecimal() and len(text) <= 9 else 0
+            results.setdefault(tid, ThreadSummary("tieba", forum, tid, title, replies=replies, url=f"{BASE_URL}/p/{tid}"))
     return list(results.values())
 
 

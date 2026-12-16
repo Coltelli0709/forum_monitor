@@ -1,60 +1,27 @@
 from datetime import datetime
+from contextlib import contextmanager
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from backend.core.io_utils import now_iso, read_json
+from backend.core.io_utils import now_iso
 from backend.core.jobs import Cancellation
 from backend.core.models import ImageRef, Post, ThreadRecord, ThreadSummary
-from backend.observations.web import SourceError, fetch, same_site
-from backend.platforms.base import LoginStatus, PlatformSourceUnavailable
-from backend.platforms.browser_login import InteractiveCookieLogin
-from backend.platforms.examples import GuestAdapter
-from backend.platforms.social import ROOTS, Link, candidate_links, entry_data, links, load_social, social_url
+from backend.observations.web import SourceError, fetch
+from backend.platforms.base import PlatformSourceUnavailable, PlatformLoginRequired
+from backend.platforms.sessions import SessionAdapter
+from backend.platforms.social import Link, candidate_links, entry_data, links, load_social, social_url
 
 
-def cookie_path(settings, platform):
-    return settings.auth_dir / platform / "browser-cookies.json"
-
-
-def cookies_for(settings, platform):
-    return read_json(cookie_path(settings, platform), default=[]) or []
-
-
-class SocialTopicAdapter(GuestAdapter):
-    browser_platform = ""
-    login_url = ""
-    login_cookie = ""
-
-    def __init__(self, settings_store):
-        super().__init__(settings_store)
-        root = ROOTS[self.browser_platform]
-
-        def accepts(row):
-            return same_site("https://" + row.get("domain", "").lstrip("."), "https://" + root)
-
-        self.session = InteractiveCookieLogin(
-            self.name, self.login_url, cookie_path(settings_store, self.browser_platform),
-            lambda rows: any(row["name"] == self.login_cookie and row["value"] and accepts(row) for row in rows),
-            lambda rows: [row for row in rows if accepts(row)],
-        )
-
-    def login_status(self):
-        if self.session.is_alive():
-            return self.session.snapshot()
-        status = self.session.snapshot()
-        if cookies_for(self.settings_store, self.browser_platform):
-            return LoginStatus(self.name, logged_in=True, state="success", message="使用本机保存的平台会话")
-        if status.state in {"failed", "timeout"}:
-            return status
-        return LoginStatus(self.name, state="guest", message="公开网页采集，可手动连接平台会话")
-
-    def start_login(self):
-        return self.session.start()
-
-    def logout(self):
-        self.session.cancel()
-        cookie_path(self.settings_store, self.browser_platform).unlink(missing_ok=True)
-        return LoginStatus(self.name, state="guest", message="已清除本机平台会话")
+class SocialTopicAdapter(SessionAdapter):
+    @contextmanager
+    def scan(self, settings, token, progress):
+        self.token = token
+        self.options = settings[self.name]
+        self.cookies = self.scan_cookies(settings)
+        try:
+            yield
+        finally:
+            del self.cookies, self.token, self.options
 
     def _topic_links(self, config, cancel, cookies):
         platform = self.browser_platform
@@ -87,10 +54,13 @@ class SocialTopicAdapter(GuestAdapter):
         return entry, found
 
     def list_threads(self, limit=30):
-        config = self.settings_store.load().get(self.name, {})
+        config = getattr(self, "options", None) or self.settings_store.load().get(self.name, {})
         try:
-            scope, found = self._topic_links(config, Cancellation(), cookies_for(self.settings_store, self.browser_platform))
+            cookies = self.cookies if hasattr(self, "cookies") else self.scan_cookies({self.name: config})
+            scope, found = self._topic_links(config, getattr(self, "token", Cancellation()), cookies)
         except SourceError as exc:
+            if "登录" in str(exc) or "验证" in str(exc):
+                raise PlatformLoginRequired(str(exc)) from exc
             raise PlatformSourceUnavailable(str(exc)) from exc
         result = []
         for row in found[:limit]:
@@ -106,12 +76,15 @@ class SocialTopicAdapter(GuestAdapter):
         try:
             page = load_social(summary.url, "#detail-desc, #detail-title, .blog_content, .f-info, article",
                                lambda page: bool(entry_data(page, platform).get("has_article_body")),
-                               cookies=cookies_for(self.settings_store, platform),
+                               token=getattr(self, "token", None), cookies=getattr(self, "cookies", None),
                                usable_partial=lambda page: bool(entry_data(page, platform)))
             data = entry_data(page, platform)
         except SourceError as exc:
+            if "登录" in str(exc) or "验证" in str(exc):
+                raise PlatformLoginRequired(str(exc)) from exc
             raise PlatformSourceUnavailable(str(exc)) from exc
-        kind = self.settings_store.load().get(self.name, {}).get("content_kind", "all")
+        options = getattr(self, "options", None) or self.settings_store.load().get(self.name, {})
+        kind = options.get("content_kind", "all")
         prune_reason = "笔记类型与来源选项不符或未明确标注" if platform == "rednote" and kind in {"video", "photo"} and data["kind"] != kind else ""
         stamp = int(datetime.fromisoformat(data["date"]).timestamp()) if data["date"] else summary.postdate
         posts = [Post(lou=0, author=data["author"], content=data["content"], postdate=stamp,

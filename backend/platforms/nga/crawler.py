@@ -1,7 +1,6 @@
-"""NGA 爬取脚本：用保存下来的登录 Cookie 直接 HTTP 请求（无需浏览器）。
+"""NGA 列表、分页楼层与图片下载。
 
-主路径是 NGA 的 JSON 输出（__output=11），解析失败时退回 HTML 解析。
-本模块不关心登录过程，只接收 cookies dict。
+桌面采集按轮使用同一浏览器读取网页。独立 HTTP 客户端也支持 JSON 和静态 HTML。
 """
 from __future__ import annotations
 
@@ -71,6 +70,7 @@ class NgaClient:
         self.timeout = max(1.0, float(timeout or 15.0))
         self.request_delay = max(0.0, float(request_delay or 0.0))
         self.guest = guest
+        self.browser = None
         self.session = requests.Session()
         self.session.headers.update(DEFAULT_HEADERS)
         self.session.headers["Referer"] = self.base_url + "/"
@@ -168,6 +168,9 @@ class NgaClient:
 
     def _list_page(self, fid: int, page: int) -> list[dict]:
         params = {"fid": fid, "page": page}
+        if self.browser:
+            text = self.browser.read("/thread.php?" + urlencode(params), 'a.topic[href*="read.php"]')
+            return parse_thread_list_html(text)
         payload = self._structured_response("thread.php", params)
         infos = extract_thread_infos(payload)
         if infos:
@@ -192,6 +195,9 @@ class NgaClient:
         params: dict = {"tid": tid}
         if page > 1:
             params["page"] = page
+        if self.browser:
+            text = self.browser.read("/read.php?" + urlencode(params), ".postcontent[id^=postcontent]")
+            return parse_thread_html(text, tid)
         meta, posts = extract_posts(self._structured_response("read.php", params), tid)
         if posts:
             return meta, posts
@@ -212,6 +218,8 @@ class NgaClient:
         reply_count = summary.replies + 1 if summary.replies > 0 else 0
 
         for page in range(1, max_pages + 1):
+            if self.browser:
+                self.browser.progress(f"读取帖子 {tid} · 第 {page} 页")
             if len(raw_posts) >= max_posts:
                 break
             try:
@@ -241,7 +249,7 @@ class NgaClient:
                     break
             if added == 0 or (total_posts and len(raw_posts) >= total_posts):
                 break
-            if page_meta.get("last_page") and page >= page_meta["last_page"]:
+            if (self.browser or page_meta.get("last_page")) and page >= page_meta["last_page"]:
                 break
 
         posts: list[Post] = []
@@ -268,6 +276,9 @@ class NgaClient:
         author = coerce_author(meta) or summary.author
         postdate = int(meta.get("postdate") or meta.get("ptime") or summary.postdate or 0)
 
+        if posts:
+            author = author or posts[0].author
+            postdate = postdate or posts[0].postdate
         return ThreadRecord(
             platform="nga",
             fid=str(meta.get("fid") or summary.fid or ""),
@@ -286,7 +297,7 @@ class NgaClient:
         try:
             parsed = urlsplit(url)
             if parsed.netloc != urlsplit(self.base_url).netloc and (
-                parsed.scheme != "https" or parsed.netloc not in {"img.nga.cn", "img4.nga.178.com", "img.nga.178.com"}
+                parsed.scheme != "https" or parsed.netloc not in {"img.nga.cn", "img4.nga.cn", "img4.nga.178.com", "img.nga.178.com"}
             ):
                 return False
             dest_path.parent.mkdir(parents=True, exist_ok=True)

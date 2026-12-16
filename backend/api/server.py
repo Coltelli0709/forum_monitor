@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import os
 import socket
-from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
@@ -17,10 +16,10 @@ from fastapi.staticfiles import StaticFiles
 from backend.api.accounts import accounts_router
 from backend.api.observations import observations_router
 from backend.api.pruned import pruned_router
-from backend.core.io_utils import read_json, read_jsonl
+from backend.api.library import library_router
+from backend.api.research import research_router
 from backend.core.settings import PROJECT_ROOT, SettingsStore, validate_settings_patch
 from backend.crawler.engine import CrawlEngine
-from backend.storage.manager import StorageManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("monitor.api")
@@ -33,10 +32,11 @@ def create_app() -> FastAPI:
     settings_store = SettingsStore(ROOT)
     engine = CrawlEngine(settings_store)
 
-    app = FastAPI(title="Monitor Console API", version="1.0.0")
+    app = FastAPI(title="Monitor Console API", version="2.2.0")
     app.include_router(accounts_router(settings_store))
     app.include_router(observations_router(settings_store))
     app.include_router(pruned_router(settings_store))
+    app.include_router(research_router(settings_store))
 
     @app.middleware("http")
     async def same_origin_controls(request: Request, call_next):
@@ -88,9 +88,7 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
 
-    def current_storage() -> StorageManager:
-        settings = settings_store.load()
-        return StorageManager(settings_store.storage_root_path(settings))
+    app.include_router(library_router(settings_store, require_platform))
 
     # ---------- 基础 ----------
     @app.get("/api/health")
@@ -161,10 +159,18 @@ def create_app() -> FastAPI:
 
     # ---------- 爬取控制 ----------
     @app.post("/api/crawl/start")
-    def crawl_start(platform: str | None = Query(None)):
+    def crawl_start(platform: str | None = Query(None), once: bool = False):
         if platform is not None:
             require_platform(platform)
-        return {"ok": True, "crawl": engine.start(platform)}
+        if engine.running:
+            raise HTTPException(status_code=409, detail="已有采集任务，请先停止")
+        return {"ok": True, "crawl": engine.start(platform, once=once)}
+
+    @app.post("/api/crawl/scan-now")
+    def crawl_scan_now():
+        if not engine.scan_now():
+            raise HTTPException(status_code=409, detail="只有等待下轮时才可提前扫描")
+        return {"ok": True, "crawl": engine.snapshot()}
 
     @app.post("/api/crawl/stop")
     def crawl_stop():
@@ -173,81 +179,6 @@ def create_app() -> FastAPI:
     @app.get("/api/crawl/status")
     def crawl_status():
         return {"ok": True, "crawl": engine.snapshot()}
-
-    # ---------- 数据浏览 ----------
-    @app.get("/api/data/overview")
-    def data_overview(platform: str = Query("nga")):
-        require_platform(platform)
-        storage = current_storage()
-        state = read_json(storage.state_path(platform), default={})
-        state = state if isinstance(state, dict) else {}
-        seen = state.get("seen") if isinstance(state.get("seen"), dict) else {}
-        kept = sum(1 for v in seen.values() if isinstance(v, dict) and v.get("status") == "kept")
-        skipped = sum(1 for v in seen.values() if isinstance(v, dict) and v.get("status") == "skipped")
-        errors = sum(1 for v in seen.values() if isinstance(v, dict) and v.get("status") == "error")
-        return {
-            "ok": True,
-            "platform": platform,
-            "kept": kept,
-            "skipped": skipped,
-            "errors": errors,
-            "seen": len(seen),
-            "updated_at": state.get("updated_at", ""),
-        }
-
-    @app.get("/api/data/threads")
-    def data_threads(platform: str = Query("nga"), limit: int = Query(50, ge=1, le=500)):
-        require_platform(platform)
-        storage = current_storage()
-        indexed = {}
-        for row in reversed(read_jsonl(storage.output_index_path(platform))):
-            if row.get("tid") and not row.get("summary_only"):
-                indexed.setdefault(str(row["tid"]), row)
-        rows = list(indexed.values())
-        return {
-            "ok": True,
-            "platform": platform,
-            "total": len(rows),
-            "threads": rows[:limit],
-        }
-
-    @app.get("/api/data/threads/{tid}")
-    def data_thread_detail(tid: int, platform: str = Query("nga")):
-        require_platform(platform)
-        storage = current_storage()
-        rows = read_jsonl(storage.output_index_path(platform))
-        output_root = (storage.platform_root(platform) / "output").resolve()
-
-        path: Path | None = None
-        for row in reversed(rows):
-            if str(row.get("tid")) == str(tid) and row.get("output_path") and not row.get("summary_only"):
-                candidate = Path(row["output_path"]).resolve()
-                if candidate.is_relative_to(output_root) and candidate.is_file() and candidate.suffix == ".md":
-                    path = candidate
-                    break
-
-        if path is None:
-            if output_root.exists():
-                summaries = {
-                    Path(row["output_path"]).resolve() for row in rows
-                    if str(row.get("tid")) == str(tid) and row.get("summary_only") and row.get("output_path")
-                }
-                found = sorted(
-                    p for p in output_root.glob(f"*/{tid}_*.md")
-                    if p.is_file() and p.resolve().is_relative_to(output_root) and p.resolve() not in summaries
-                )
-                if found:
-                    path = found[0]
-
-        if path is None or not path.exists():
-            raise HTTPException(status_code=404, detail="未找到该帖子")
-
-        return {
-            "ok": True,
-            "tid": tid,
-            "path": str(path),
-            "markdown": path.read_text(encoding="utf-8"),
-        }
 
     # ---------- 静态前端 ----------
     if FRONTEND_DIR.exists():

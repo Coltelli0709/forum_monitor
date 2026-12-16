@@ -7,9 +7,11 @@
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="pages/topics/styles.css" />
   <link rel="stylesheet" href="pages/topics/trend.css" />
+  <link rel="stylesheet" href="pages/topics/library.css" />
   <link rel="stylesheet" href="pages/accounts/styles.css" />
   <link rel="stylesheet" href="pages/settings/styles.css" />
   <link rel="stylesheet" href="pages/observations/styles.css" />
+  <link rel="stylesheet" href="pages/research/styles.css" />
 </head>
 <body>
   <aside class="sidebar">
@@ -19,6 +21,7 @@
       <a href="#accounts" aria-label="视奸模式"><span class="nav-icon account-icon" aria-hidden="true"></span><span><strong>视奸模式</strong><small>面向账号</small></span></a>
       <a href="#funds" aria-label="大型集体资金意向观察"><span class="nav-icon funds-icon" aria-hidden="true"></span><span><strong>资金意向观察</strong><small>面向大型单位</small></span></a>
       <a href="#people" aria-label="人员观察"><span class="nav-icon people-icon" aria-hidden="true"></span><span><strong>人员观察</strong><small>面向公司管理层</small></span></a>
+      <a href="#research" aria-label="研究看板"><span class="nav-icon research-icon" aria-hidden="true">▥</span><span><strong>研究看板</strong><small>热度与事件对照</small></span></a>
       <a href="#pruned" aria-label="剪枝记录"><span class="nav-icon archive-icon" aria-hidden="true"></span><span><strong>剪枝记录</strong><small>所有模式</small></span></a>
       <a href="#settings" aria-label="设置"><span class="nav-icon settings-icon" aria-hidden="true"></span><span><strong>设置</strong><small>外观与采集</small></span></a>
     </nav>
@@ -64,18 +67,26 @@
 
     <section class="card" id="card-crawl">
       <div class="card-head">
-        <h2>持续爬取</h2>
+        <h2>采集任务</h2>
+        <a class="btn ghost" href="#card-data" id="jump-to-data">查看结果 ↓</a>
       </div>
       <p class="hint">
-        采集主题帖、回复和图片文字。剪枝只检查标题和楼主正文。
+        开始时保存当前设置。按提示登录或验证，成功后自动搜索并保存正文与回复。
       </p>
       <p class="status-line other-platform-job" id="other-platform-job" hidden></p>
       <div class="row gap">
         <button id="btn-crawl-start" class="btn primary" disabled>开始爬取</button>
+        <button id="btn-crawl-once" class="btn ghost" disabled>只采一轮</button>
+        <button id="btn-scan-now" class="btn ghost" hidden>立即扫描</button>
         <button id="btn-crawl-stop" class="btn danger" disabled>停止</button>
       </div>
+      <p class="status-line" id="crawl-progress" role="status"></p>
       <div id="crawl-stats" class="stats"></div>
       <div id="crawl-error" class="error-box hidden"></div>
+      <details id="crawl-history" hidden>
+        <summary>本次采集记录 <span class="muted">最近 40 条</span></summary>
+        <ol id="crawl-events"></ol>
+      </details>
     </section>
 
     <section class="card span-2 crawl-trend" id="crawl-trend" aria-labelledby="crawl-trend-heading">
@@ -106,10 +117,53 @@
     <section class="card span-2" id="card-data">
       <div class="card-head">
         <h2 id="collection-heading">已采集内容</h2>
-        <div class="row gap"><span class="tag" id="data-count">0 条</span><a class="btn ghost" href="#pruned" data-pruned-mode="topics">剪枝记录</a><button id="btn-refresh-data" class="btn ghost">刷新</button></div>
+        <div class="row gap"><button class="btn ghost" id="open-storage" hidden>打开保存目录</button><span class="tag" id="data-count">0 条</span><a class="btn ghost" href="#pruned" data-pruned-mode="topics">剪枝记录</a><button id="btn-refresh-data" class="btn ghost">刷新</button></div>
       </div>
-      <div id="thread-list" class="thread-list"></div>
-      <pre id="thread-preview" class="preview hidden"></pre>
+      <form id="thread-filters" role="search" aria-label="搜索已采集内容">
+        <input id="thread-query" type="text" aria-label="全文检索" placeholder="搜索标题、作者、正文、回复或图片文字" maxlength="100" />
+        <select id="thread-kind" aria-label="内容筛选">
+          <option value="all">全部内容</option>
+          <option value="real">排除本地示例</option>
+          <option value="replies">有回复</option>
+          <option value="ocr">有图片文字</option>
+          <option value="updated">已追更</option>
+        </select>
+        <div class="row gap">
+          <button type="submit" class="btn primary">搜索</button>
+          <button type="reset" class="btn ghost">重置</button>
+        </div>
+        <div class="row gap library-dates">
+          <label>保存日期 <input type="date" id="thread-since" aria-label="保存起始日期" /></label>
+          <label>至 <input type="date" id="thread-until" aria-label="保存结束日期" /></label>
+          <button class="btn ghost" id="thread-today" type="button">今天</button>
+        </div>
+      </form>
+      <p class="muted" id="thread-feedback" role="status"></p>
+      <div class="library-content">
+        <div class="library-results">
+          <div id="thread-list" class="thread-list"></div>
+          <nav id="thread-pagination" aria-label="结果翻页" hidden>
+            <button class="btn ghost" id="thread-prev" type="button">上一页</button>
+            <span id="thread-position" class="muted"></span>
+            <button class="btn ghost" id="thread-next" type="button">下一页</button>
+          </nav>
+        </div>
+        <article id="thread-reader" aria-label="帖子预览" hidden>
+          <div class="reader-head row gap">
+            <span id="thread-link"></span>
+            <button id="copy-markdown" class="btn ghost" type="button">复制 Markdown</button>
+            <button id="copy-path" class="btn ghost" type="button">复制路径</button>
+            <button id="close-reader" class="btn ghost" type="button">收起</button>
+          </div>
+          <div class="row gap" id="reader-find" hidden>
+            <span class="muted" id="reader-position"></span>
+            <button type="button" class="btn ghost" id="match-prev">上一处</button>
+            <button type="button" class="btn ghost" id="match-next">下一处</button>
+          </div>
+          <pre id="thread-preview" class="preview hidden" tabindex="0"></pre>
+          <p class="muted" role="status" id="reader-status"></p>
+        </article>
+      </div>
     </section>
 
     <section class="card span-2" id="card-settings">
@@ -130,7 +184,13 @@
           <input id="input-interval" type="number" min="5" step="1" />
         </label>
         <label>每轮最多抓取帖子数
-          <input id="input-batch" type="number" min="1" step="1" />
+          <input id="input-batch" type="number" min="1" max="500" step="1" />
+        </label>
+        <label>每轮扫描页数（NGA、贴吧）
+          <input id="input-pages" type="number" min="1" max="20" step="1" />
+        </label>
+        <label>每帖图片上限（0 关闭图片与 OCR）
+          <input id="input-images" type="number" min="0" max="100" step="1" />
         </label>
         <label>主题帖剪枝阈值（不同关键词数）
           <input id="input-keyword-threshold" type="number" min="1" max="100" step="1" />
@@ -149,6 +209,7 @@
   <section id="accounts-page" data-mode="accounts" aria-label="账号工作台" hidden></section>
   <section id="funds-page" class="grid observation-page" data-mode="funds" hidden></section>
   <section id="people-page" class="grid observation-page" data-mode="people" hidden></section>
+  <section id="research-page" class="grid" data-mode="research" aria-label="研究看板" hidden></section>
   <section id="pruned-page" class="grid" data-mode="pruned" hidden></section>
   <div id="settings-page" class="grid" data-mode="settings" hidden>
     <form id="appearance-form" class="card appearance-card">

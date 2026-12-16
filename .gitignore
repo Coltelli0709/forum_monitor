@@ -6,6 +6,7 @@ venv/
 
 # 运行期生成的配置与登录态
 config/settings.json
+config/watchlist.json
 config/auth/
 
 # 采集数据（默认 storage_root）
@@ -14,3 +15,4 @@ config/auth/
 # 前端
 frontend/node_modules/
 frontend/dist/
+/.runtime/

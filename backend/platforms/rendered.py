@@ -1,11 +1,11 @@
 """Render known public sites in an isolated browser context."""
 from ipaddress import ip_address
 from html import escape
-from pathlib import Path
 import socket
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 
+from backend.platforms.browser import launch
 from backend.core.jobs import Cancellation
 from backend.observations.web import Page, SourceError, public_url, same_site
 
@@ -89,10 +89,7 @@ def _render_page(url, selector, token, cookies, activate_label, news_dates):
         raise SourceError("该地址未指向可访问的公开站点")
     try:
         with sync_playwright() as pw:
-            options = {"headless": True, "timeout": 8000, "args": ["--disable-background-networking", "--no-proxy-server"]}
-            if not Path(pw.chromium.executable_path).is_file():
-                options["channel"] = "msedge"
-            browser = pw.chromium.launch(**options)
+            browser = launch(pw, headless=True, args=["--disable-background-networking", "--no-proxy-server"])
             try:
                 context = browser.new_context(locale="zh-CN", service_workers="block", accept_downloads=False)
                 if cookies:
@@ -111,21 +108,27 @@ def _render_page(url, selector, token, cookies, activate_label, news_dates):
                 page = context.new_page()
                 response = page.goto(url, wait_until="domcontentloaded", timeout=8000)
                 token.check()
+                if response and response.status in {401, 403} and cookies:
+                    raise SourceError("站点要求登录或验证，或当前账号不具备访问权限")
                 if response and response.status >= 400:
                     raise SourceError(f"浏览器返回 HTTP {response.status}")
+                if "website-login/error" in page.url:
+                    raise SourceError("站点限制当前网络访问，请检查平台页面提示")
                 if activate_label:
                     try:
                         page.get_by_text(activate_label, exact=True).first.click(timeout=850)
                     except TimeoutError:
                         pass
                 if selector:
-                    for _ in range(4):
+                    for _ in range(10):
                         token.check()
                         try:
                             page.locator(selector).first.wait_for(state="attached", timeout=550)
                             break
                         except TimeoutError:
                             continue
+                if cookies and selector:
+                    page.wait_for_timeout(750)
                 contents = [page.content()]
                 related = {}
                 if news_dates and same_site(url, "https://bydglobal.com") and urlsplit(url).path.rstrip("/") == "/cn/news":
@@ -141,6 +144,8 @@ def _render_page(url, selector, token, cookies, activate_label, news_dates):
                 return Page(page.url, "\n".join(contents).encode()[:4_000_000], "text/html; charset=utf-8", related)
             finally:
                 browser.close()
-    except Error as exc:
+    except (Error, RuntimeError) as exc:
+        if isinstance(exc, SourceError):
+            raise
         token.check()
         raise SourceError("无头浏览器未能读取该页面，请检查本机 Edge、网络或站点访问限制") from exc

@@ -44,6 +44,7 @@ class Post:
     postdate: int = 0
     content: str = ""
     images: list[ImageRef] = field(default_factory=list)
+    captured_at: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -54,6 +55,7 @@ class Post:
             "postdate": self.postdate,
             "content": self.content,
             "images": [img.to_dict() for img in self.images],
+            "captured_at": self.captured_at,
         }
 
     @classmethod
@@ -67,6 +69,7 @@ class Post:
             authorid=str(data.get("authorid") or ""),
             postdate=_as_int(data.get("postdate"), 0),
             content=str(data.get("content") or ""),
+            captured_at=str(data.get("captured_at") or ""),
             images=[ImageRef.from_dict(x) for x in (data.get("images") or []) if isinstance(x, dict)],
         )
 

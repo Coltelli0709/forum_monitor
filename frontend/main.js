@@ -4,12 +4,28 @@ const fs = require("node:fs");
 const readline = require("node:readline");
 const path = require("node:path");
 
+// Keep the application profile, browser caches and child-process scratch files together.
+const rootDir = app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname, "..");
+const dataDir = path.resolve(process.env.MONITOR_DATA_DIR || (app.isPackaged ? path.join(rootDir, "data") : rootDir));
+const runtime = path.join(dataDir, ".runtime");
+try {
+  for (const [key, name] of Object.entries({temp: "tmp", userData: "profile", sessionData: "session", crashDumps: "crashes", logs: "logs"})) {
+    const dir = path.join(runtime, name);
+    fs.mkdirSync(dir, {recursive: true});
+    app.setPath(key, dir);
+  }
+  process.env.TEMP = process.env.TMP = process.env.TMPDIR = app.getPath("temp");
+  app.commandLine.appendSwitch("disk-cache-dir", path.join(runtime, "cache"));
+} catch (error) {
+  dialog.showErrorBox("Monitor 需要可写目录", dataDir + "\n" + error.message);
+  app.exit(1);
+}
+
 let backendProc;
 let mainWindow;
 
 async function startBackend() {
   const root = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..");
-  const dataDir = process.env.MONITOR_DATA_DIR || (app.isPackaged ? app.getPath("userData") : root);
   const logPath = path.join(dataDir, "backend.log");
   fs.mkdirSync(dataDir, { recursive: true });
   const log = fs.createWriteStream(logPath, { flags: "w" });
@@ -122,6 +138,14 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     try {
       const url = await startBackend();
+      ipcMain.handle("storage:open", async (event) => {
+        if (event.sender !== mainWindow?.webContents || new URL(event.senderFrame.url).origin !== url) return;
+        const response = await fetch(url + "/api/settings");
+        const directory = (await response.json()).resolved_storage_root;
+        if (!path.isAbsolute(directory) || directory.startsWith("\\\\")) return "请手动打开网络目录";
+        if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory()) return "采集后会自动创建目录";
+        return shell.openPath(directory);
+      });
       ipcMain.handle("dialog:pick-directory", async (event) => {
         if (event.sender !== mainWindow?.webContents || new URL(event.senderFrame.url).origin !== url) {
           return null;

@@ -6,7 +6,7 @@ from pathlib import Path
 from backend.ocr.engine import build_ocr_engine
 
 
-def enrich_record_with_ocr(record, storage=None, settings: dict | None = None) -> int:
+def enrich_record_with_ocr(record, storage=None, settings: dict | None = None, token=None) -> int:
     """对 record 中已下载到本地的图片执行 OCR（原地修改），返回处理过的图片数。"""
     settings = settings or {}
     ocr_cfg = settings.get("ocr") or {}
@@ -21,6 +21,8 @@ def enrich_record_with_ocr(record, storage=None, settings: dict | None = None) -
     done = 0
     for post in record.posts:
         for image in post.images:
+            if token:
+                token.check()
             if done >= max_images:
                 return done
             local = (image.local_path or "").strip()

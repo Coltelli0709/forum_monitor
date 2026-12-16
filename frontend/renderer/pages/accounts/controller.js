@@ -6,7 +6,7 @@ import { moveMember, parseAccountLink, platforms, platformLabel } from "./workfl
 
 function newWorkspace(mode) {
   return {
-    mode, query: { keyword: "", platforms: platforms.map((item) => item.id), days: 30 }, step: 1, reached: 1,
+    mode, autoLogin: false, query: { keyword: "", platforms: platforms.map((item) => item.id), days: 30 }, step: 1, reached: 1,
     url: "", candidates: [], selected: new Set(), profiles: [], profileCache: new Map(), activeProfile: "",
     groups: [], nextGroup: 1, exported: null, exporting: false, message: "", error: false, sources: [], path: "",
   };
@@ -68,7 +68,7 @@ export function mountAccounts(root) {
     jobMessage = "正在采集…";
     notify(state, "");
     try {
-      const result = await job.run(body);
+      const result = await job.run({ ...body, auto_login: state.autoLogin });
       if (result) {
         state.path = result.path;
         state.sources = result.sources || [];
@@ -77,6 +77,9 @@ export function mountAccounts(root) {
     } catch (error) {
       notify(state, error.message, true);
     } finally {
+      if (state.autoLogin) {
+        for (const key of ["rednote", "douyin", "weibo"]) refreshSession(key);
+      }
       if (active()) busy = "idle";
       render();
     }
@@ -198,6 +201,7 @@ export function mountAccounts(root) {
 
   root.addEventListener("change", ({ target: input }) => {
     const state = current();
+    if (input.name === "auto-login") state.autoLogin = input.checked;
     if (input.name === "platform") {
       state.query.platforms = [...root.querySelectorAll('[name="platform"]:checked')].map((item) => item.value);
     } else if (input.name === "days") {

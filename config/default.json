@@ -25,7 +25,9 @@
     "guest_mode": false,
     "base_url": "https://bbs.nga.cn",
     "login_url": "https://bbs.nga.cn/",
-    "fid": -7,
+    "fid": 7,
+    "title_keyword": "",
+    "follow_replies": false,
     "download_images": true,
     "max_posts_per_thread": 200,
     "max_reply_pages": 50,
@@ -34,18 +36,23 @@
   },
   "tieba": {
     "forum": "摄影",
+    "guest_mode": false,
+    "title_keyword": "",
+    "follow_replies": false,
     "source_mode": "public",
     "max_reply_pages": 3,
     "download_images": true
   },
   "xiaohongshu": {
     "keyword": "城市徒步",
+    "guest_mode": false,
     "entry_url": "",
     "content_kind": "all",
     "download_images": true
   },
   "qzone": {
     "space": "",
+    "guest_mode": false,
     "content_kind": "moment",
     "download_images": true
   },

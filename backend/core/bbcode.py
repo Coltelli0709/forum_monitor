@@ -37,10 +37,10 @@ def extract_image_urls(content: str) -> list[str]:
         from bs4 import BeautifulSoup
 
         for image in BeautifulSoup(text, "html.parser").select("img"):
-            candidates.append(image.get("data-src") or image.get("src") or "")
+            candidates.append(image.get("data-src") or image.get("data-original") or image.get("src") or "")
     for candidate in candidates:
         url = candidate.strip()
-        if not url or url.startswith("data:") or url in seen:
+        if not url or url.startswith(("data:", "about:", "javascript:")) or url in seen:
             continue
         if any(hint in url.lower() for hint in _SKIP_IMAGE_HINTS):
             continue

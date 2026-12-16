@@ -1,3 +1,4 @@
+import { filingFields } from "./filings.js";
 import { publicLink } from "../../shared/public-link.js";
 import { element } from "../../shared/dom.js";
 
@@ -22,6 +23,7 @@ function fundsForm() {
     <div class="row gap directory-select"><button class="btn ghost" type="button" data-select-visible>勾选当前列表</button><button class="btn ghost" type="button" data-clear>清空勾选</button></div>
     <div class="directory" data-directory aria-label="可采集单位"></div>
     <p class="hint">体量使用单位目录的标签。每次最多勾选 12 家；提交时使用当前筛选内的单位。</p>
+    ${filingFields()}
   </section>`;
 }
 
@@ -73,7 +75,12 @@ export function renderObservation(root, mode) {
     </form>
     ${funds ? unitForm() : `<section class="card span-2" data-candidates hidden><div class="card-head"><h2>人员候选</h2></div><div class="candidate-grid" data-person-list></div></section>`}
     <section class="card span-2 observation-results" aria-label="采集结果">
-      <div class="card-head"><h2>最近一次结果</h2><a href="#pruned" class="btn ghost" data-pruned-mode="${mode}">剪枝记录</a></div>
+      <div class="card-head"><h2>观察记录</h2><a href="#pruned" class="btn ghost" data-pruned-mode="${mode}">剪枝记录</a></div>
+      <div class="observation-history">
+        <select aria-label="历史记录（最近 50 次）" data-history disabled></select>
+        <button type="button" class="btn ghost" data-restore-query disabled>复用条件</button>
+      </div>
+      <p data-history-notice role="status" class="is-error"></p>
       <div data-results><p class="empty">选好条件后开始采集。</p></div>
     </section>`;
 }
@@ -81,13 +88,14 @@ export function renderObservation(root, mode) {
 function statusCard(source) {
   const row = element("li");
   row.append(element("strong", source.name), element("span", source.message, "muted"));
-  const label = { error: "读取失败", empty: "无结果", ok: `${source.count ?? 0} 条` };
+  const label = { error: "读取失败", partial: "部分失败", empty: "无结果", ok: `${source.count ?? 0} 条` };
   row.append(element("span", label[source.status], `tag source-${source.status}`));
   return row;
 }
 
 function articleCard(article) {
   const row = element("article", "", "observation-entry");
+  if (article.change) row.append(element("span", article.change === "new" ? "本次多出" : "正文有变化", "tag source-ok"));
   row.append(element("p", [article.source, article.published, article.person, article.company].filter(Boolean).join(" · "), "muted"));
   row.append(element("h3", article.title));
   if (article.tags?.length) {
@@ -106,26 +114,53 @@ function articleCard(article) {
 }
 
 export function renderResult(root, result) {
-  if (!result) return;
   const results = root.querySelector("[data-results]");
+  if (!result) {
+    results.replaceChildren(element("p", "选好条件后开始采集。", "empty"));
+    const candidates = root.querySelector("[data-candidates]");
+    if (candidates) candidates.hidden = true;
+    return;
+  }
   const stats = element("div", "", "observation-summary");
   for (const [label, value] of [["已采集", result.items.length], ["已剪枝", result.pruned_count],
-    ["来源失败", result.sources.filter((row) => row.status === "error").length]]) {
+    ["来源失败", result.sources.filter((row) => ["error", "partial"].includes(row.status)).length]]) {
     const cell = element("div");
     cell.append(element("strong", String(value)), element("span", label, "muted"));
     stats.append(cell);
   }
-  const meta = element("p", `发布范围 ${result.query.start} 至 ${result.query.end} · 完成于 ${result.completed_at.replace("T", " ")}`, "muted");
+  const meta = element("p", `发布范围 ${result.query.start} 至 ${result.query.end} · 完成于 ${(result.completed_at || "").replace("T", " ")}`, "muted");
   const content = element("div", "", "observation-list");
   if (result.items.length) content.append(...result.items.map(articleCard));
   else content.append(element("p", "这个日期范围暂无已采集内容。可查看来源状态。", "empty"));
   const sources = element("details", "", "observation-source-list");
-  sources.open = !result.items.length;
+  sources.open = !result.items.length || result.sources.some(row => ["partial","error"].includes(row.status));
   sources.append(element("summary", `查看来源状态（${result.sources.length}）`));
   const list = element("ul");
   list.append(...result.sources.map(statusCard));
   sources.append(list);
   results.replaceChildren(stats, meta, sources, content, element("p", `已保存到 ${result.path}`, "muted observation-path"));
+  if (result.notice) meta.after(element("p", result.notice, "is-error"));
+  const baseline = result.comparison;
+  if (baseline) {
+    const line = element("div", "", "observation-compare");
+    const info = "与相同条件的上次记录（" + baseline.start + " 至 " + baseline.end
+      + "）相比，多出 " + baseline.new + " 条，正文变化 " + baseline.changed + " 条。日期和来源可见性会影响对比。";
+    const check = element("input");
+    check.type = "checkbox";
+    const label = element("label", "", "row gap");
+    label.append(check, "只看差异");
+    line.append(element("span", info, "muted"), label);
+    sources.before(line);
+    const empty = element("p", "两次结果中没有新增或正文变化的条目。", "empty");
+    empty.hidden = true;
+    content.after(empty);
+    check.addEventListener("change", () => {
+      Array.from(content.children).forEach((card, i) => {
+        card.hidden = check.checked && !result.items[i]?.change;
+      });
+      empty.hidden = !check.checked || baseline.new + baseline.changed > 0;
+    });
+  }
   const candidates = root.querySelector("[data-candidates]");
   if (candidates) {
     candidates.hidden = false;
